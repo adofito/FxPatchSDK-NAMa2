@@ -56,6 +56,11 @@ constexpr int kSettleSamples = a2lite::kPrewarmSamples;
 constexpr float kTiltCoefficient = 0.087557f;
 constexpr float kTiltRangeDb = 6.0f;
 
+// Knob values arrive at most once per call and would otherwise change the gains in audible
+// steps. Each gain instead moves towards its target by this fraction of the remaining distance
+// per sample, which is a time constant of 10 ms: 1 - exp(-1 / (0.010 * 48000)).
+constexpr float kGainSmoothing = 0.002081f;
+
 // The model's output lags its input by this many samples; see the note at the top.
 constexpr int kLatency = a2lite::kTile - 1;
 
@@ -149,6 +154,7 @@ class PatchImpl : public Patch
                 const int take = samples - consumed < room ? samples - consumed : room;
                 for (int i = 0; i < take; ++i)
                 {
+                    inputGain += kGainSmoothing * (inputGainTarget - inputGain);
                     block[have + i] = inputGain * audioBufferLeft[consumed + i];
                 }
                 consumed += take;
@@ -178,6 +184,9 @@ class PatchImpl : public Patch
                 {
                     tiltLow += kTiltCoefficient * (pending[i] - tiltLow);
                     const float tiltHigh = pending[i] - tiltLow;
+                    outputGain += kGainSmoothing * (outputGainTarget - outputGain);
+                    tiltLowGain += kGainSmoothing * (tiltLowGainTarget - tiltLowGain);
+                    tiltHighGain += kGainSmoothing * (tiltHighGainTarget - tiltHighGain);
                     float wet = outputGain * (tiltLowGain * tiltLow + tiltHighGain * tiltHigh);
                     wet = wet > 1.0f ? 1.0f : (wet < -1.0f ? -1.0f : wet);
 
@@ -237,19 +246,19 @@ class PatchImpl : public Patch
     {
         if (idx == static_cast<int>(endless::ParamId::kParamLeft))
         {
-            inputGain = decibelsToGain((value - 0.5f) * 40.0f);
+            inputGainTarget = decibelsToGain((value - 0.5f) * 40.0f);
         }
         else if (idx == static_cast<int>(endless::ParamId::kParamMid))
         {
             // -6 dB to +6 dB of tilt. At the centre both gains are 1, and the two halves add
             // back up to the unfiltered signal.
             const float tilt = (value - 0.5f) * 2.0f * kTiltRangeDb;
-            tiltHighGain = decibelsToGain(tilt);
-            tiltLowGain = decibelsToGain(-tilt);
+            tiltHighGainTarget = decibelsToGain(tilt);
+            tiltLowGainTarget = decibelsToGain(-tilt);
         }
         else if (idx == static_cast<int>(endless::ParamId::kParamRight))
         {
-            outputGain = decibelsToGain(value * 40.0f - 30.0f);
+            outputGainTarget = decibelsToGain(value * 40.0f - 30.0f);
         }
     }
 
@@ -324,6 +333,11 @@ class PatchImpl : public Patch
     bool engineReady = false;
     int settle = 0;
 
+    // Gains set by the knobs, and the smoothed values that are applied to the signal.
+    float inputGainTarget = 1.0f;
+    float outputGainTarget = decibelsToGain(-10.0f);
+    float tiltLowGainTarget = 1.0f;
+    float tiltHighGainTarget = 1.0f;
     float inputGain = 1.0f;
     float outputGain = decibelsToGain(-10.0f);
     float tiltLowGain = 1.0f;
