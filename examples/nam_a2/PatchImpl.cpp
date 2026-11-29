@@ -1,7 +1,8 @@
 // Neural Amp Modeler A2-Lite patch for the Endless.
 //
-// Runs one A2-Lite capture on the mono sum of the inputs and sends it to both outputs. The
-// capture is compiled in: see build.sh.
+// Runs one A2-Lite capture on the left input and sends it to the left output. The patch is
+// strictly mono: the right channel is neither read nor written, so it passes through unchanged.
+// The capture is compiled in: see build.sh.
 //
 // Controls
 //   Left knob   : input gain, -20 dB to +20 dB (centre is 0 dB)
@@ -94,7 +95,8 @@ class PatchImpl : public Patch
 
     void init() override { engine.loadWeights(kCaptureWeights); }
 
-    void processAudio(std::span<float> audioBufferLeft, std::span<float> audioBufferRight) override
+    void processAudio(std::span<float> audioBufferLeft,
+                      std::span<float> /* audioBufferRight */) override
     {
         if (!counterEnabled)
         {
@@ -131,8 +133,7 @@ class PatchImpl : public Patch
                 const int take = samples - consumed < room ? samples - consumed : room;
                 for (int i = 0; i < take; ++i)
                 {
-                    block[have + i] = 0.5f * inputGain *
-                                      (audioBufferLeft[consumed + i] + audioBufferRight[consumed + i]);
+                    block[have + i] = inputGain * audioBufferLeft[consumed + i];
                 }
                 consumed += take;
                 have += take;
@@ -178,7 +179,6 @@ class PatchImpl : public Patch
                     }
                     const float dry = 1.0f - mix;
                     audioBufferLeft[emitted] = dry * audioBufferLeft[emitted] + mix * wet;
-                    audioBufferRight[emitted] = dry * audioBufferRight[emitted] + mix * wet;
                     ++emitted;
                 }
                 pendingCount -= ready;
