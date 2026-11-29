@@ -5,7 +5,8 @@ Usage: nam_to_header.py weights.h capture.nam [another.nam ...]
 
 The header defines `kCaptureCount` and `kCaptureWeights[kCaptureCount][1871]`: for each capture,
 in the order given, its weights in .nam file order, which is what a2lite::Engine::loadWeights
-expects.
+expects. It also defines `kCaptureLoudnessDb[kCaptureCount]`, the loudness the capture's metadata
+states for its A2-Lite model, or `kNoLoudness` where the file does not say.
 """
 
 import json
@@ -73,6 +74,7 @@ def main():
         f"constexpr int kCaptureWeightCount = {LITE_WEIGHT_COUNT};",
         "constexpr float kCaptureWeights[kCaptureCount][kCaptureWeightCount] = {",
     ]
+    loudness = []
     for number, path in enumerate(capture_paths, start=1):
         try:
             with open(path) as source:
@@ -83,6 +85,8 @@ def main():
         except (OSError, ValueError, KeyError, TypeError, IndexError) as problem:
             raise SystemExit(f"{path}: error: not a readable .nam file ({problem})") from None
         weights = model["weights"]
+        stated = (model.get("metadata") or {}).get("loudness")
+        loudness.append(float(stated) if isinstance(stated, (int, float)) else None)
         # The file name goes into a comment, so keep it to plain printable characters.
         name = "".join(c if c.isprintable() and c != "\\" else "?" for c in os.path.basename(path))
         lines.append(f"    // Capture {number}: {name}")
@@ -92,6 +96,13 @@ def main():
             row = ", ".join(f"{value:.8e}f" for value in weights[start : start + 6])
             lines.append(f"        {row},")
         lines.append("    },")
+    lines.append("};")
+    lines.append("")
+    lines.append("// Loudness of each capture's output in dB, from its metadata.")
+    lines.append("constexpr float kNoLoudness = 1000.0f;")
+    lines.append("constexpr float kCaptureLoudnessDb[kCaptureCount] = {")
+    for value in loudness:
+        lines.append("    kNoLoudness," if value is None else f"    {value:.4f}f,")
     lines.append("};")
     with open(target_path, "w") as target:
         target.write("\n".join(lines) + "\n")

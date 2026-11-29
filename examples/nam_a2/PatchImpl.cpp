@@ -12,6 +12,9 @@
 //   Footswitch  : next capture. The output dips to silence for about 150 ms while the model's
 //                 history refills with the new capture.
 //
+// Captures are brought to the same loudness, using the loudness figure in each file's metadata,
+// so that switching does not change the volume. A capture without that figure is left as it is.
+//
 // LED: shows which capture is selected, by colour and by count. After a pause in dim white, it
 // blinks once for the first capture, twice for the second, and so on, with every blink in that
 // capture's colour: blue, magenta, yellow, green, cyan, beige, then the same colours again.
@@ -66,6 +69,11 @@ constexpr float kGainSmoothing = 0.002081f;
 // The model's output lags its input by this many samples; see the note at the top.
 constexpr int kLatency = a2lite::kTile - 1;
 
+// Loudness that every capture is brought to, in dB, and the most a capture is corrected by in
+// either direction, in case a file's figure is wrong.
+constexpr float kTargetLoudnessDb = -22.0f;
+constexpr float kMaxLoudnessCorrectionDb = 12.0f;
+
 // Step per sample of the fade to and from silence around a mute (about 5 ms in total).
 constexpr float kFadeStep = 1.0f / 256.0f;
 
@@ -96,6 +104,20 @@ float decibelsToGain(float decibels)
 {
     return std::exp2(decibels * (1.0f / 6.0206f));
 }
+
+// Gain that brings a capture to the target loudness.
+float captureGain(int capture)
+{
+    const float loudness = kCaptureLoudnessDb[capture];
+    if (loudness == kNoLoudness)
+    {
+        return 1.0f;
+    }
+    float correction = kTargetLoudnessDb - loudness;
+    correction = correction > kMaxLoudnessCorrectionDb ? kMaxLoudnessCorrectionDb : correction;
+    correction = correction < -kMaxLoudnessCorrectionDb ? -kMaxLoudnessCorrectionDb : correction;
+    return decibelsToGain(correction);
+}
 } // namespace
 
 class PatchImpl : public Patch
@@ -109,7 +131,11 @@ class PatchImpl : public Patch
         engineReady = true;
     }
 
-    void init() override { engine.loadWeights(kCaptureWeights[activeCapture]); }
+    void init() override
+    {
+        engine.loadWeights(kCaptureWeights[activeCapture]);
+        levelMatch = captureGain(activeCapture);
+    }
 
     void processAudio(std::span<float> audioBufferLeft,
                       std::span<float> /* audioBufferRight */) override
@@ -136,6 +162,8 @@ class PatchImpl : public Patch
         {
             activeCapture = requestedCapture;
             engine.loadWeights(kCaptureWeights[activeCapture]);
+            // The output is silent here, so the level correction can change in one step.
+            levelMatch = captureGain(activeCapture);
             settle = kSettleSamples;
         }
 
@@ -189,7 +217,8 @@ class PatchImpl : public Patch
                     outputGain += kGainSmoothing * (outputGainTarget - outputGain);
                     tiltLowGain += kGainSmoothing * (tiltLowGainTarget - tiltLowGain);
                     tiltHighGain += kGainSmoothing * (tiltHighGainTarget - tiltHighGain);
-                    float wet = outputGain * (tiltLowGain * tiltLow + tiltHighGain * tiltHigh);
+                    float wet = outputGain * levelMatch *
+                                (tiltLowGain * tiltLow + tiltHighGain * tiltHigh);
                     wet = wet > 1.0f ? 1.0f : (wet < -1.0f ? -1.0f : wet);
 
                     // Fade to silence while settling or while a change of capture is waiting.
@@ -315,6 +344,8 @@ class PatchImpl : public Patch
     float tiltHighGain = 1.0f;
     float tiltLow = 0.0f;
     float fade = 0.0f;
+    // Gain that brings the active capture to the common loudness.
+    float levelMatch = 1.0f;
 
     // Input not yet run through the model (fewer than six samples).
     float carried[a2lite::kTile] = {};
