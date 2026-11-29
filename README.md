@@ -1,5 +1,128 @@
+Neural Amp Modeler A2 for the Polyend Endless
+============
+
+This is a fork of Polyend's FxPatch SDK that adds a patch running
+[Neural Amp Modeler](https://www.neuralampmodeler.com/) (NAM) captures on the
+[Polyend Endless](https://polyend.com/endless/) pedal. It turns the Endless into an amp modeller:
+you build a patch from one or more `.nam` capture files, copy it to the pedal, and step through
+the captures with the footswitch.
+
+The patch runs the **A2-Lite** model of the NAM A2 architecture. One model uses about 46 % of the
+pedal's CPU. The larger A2-Full model needs about seven times the arithmetic and does not fit.
+
+This is an unofficial project and is not affiliated with Polyend, TONE3000 or the NAM authors.
+
+## What the patch does
+
+The patch is mono. It reads the left input, runs it through the selected capture and writes the
+left output. The right channel is neither read nor written.
+
+| Control | Function |
+|---|---|
+| Left knob | Input gain, -20 dB to +20 dB. Centre is 0 dB. Drives the model harder or softer, like the level going into an amp. |
+| Middle knob | Tone: a tilt EQ around 700 Hz. Centre is flat. To the left is darker (up to 6 dB more bass and 6 dB less treble), to the right is brighter. |
+| Right knob | Output level, -30 dB to +10 dB. |
+| Footswitch | Selects the next capture, wrapping round after the last. |
+
+- **LED.** It shows the selected capture by colour and by count. After a pause in dim white it
+  blinks once for the first capture, twice for the second, and so on, each capture in its own
+  colour: blue, magenta, yellow, green, cyan, beige, then the same colours again.
+- **Switching captures.** The output dips to silence for about 140 ms while the model fills up
+  with the new capture, then fades back in.
+- **Level matching.** Captures are brought to the same loudness, using the loudness figure stored
+  in each `.nam` file, so that switching does not change the volume. A file without that figure
+  is left as it is.
+- **Bypass.** The patch has none of its own; use the pedal's bypass.
+- **Latency.** The patch adds five samples (0.1 ms).
+
+Things to know:
+
+- **Knobs at power-up.** The pedal only tells a patch about a knob when it moves. Until you touch
+  a knob after power-up, the patch uses its centre position, whatever the knob's real position.
+  This is how the firmware works and the patch cannot avoid it.
+- **Red LED.** If the patch ever takes more than 85 % of the available processing time, it
+  switches the model off, passes the dry signal and turns the LED solid red. This is a safeguard:
+  an overloaded patch locks the pedal up until it is unplugged. Press the footswitch to switch
+  the model back on. It has not triggered in normal use.
+
+## Building a patch from your captures
+
+The pedal cannot load `.nam` files itself, so the captures are compiled into the patch. To change
+captures you build a new patch.
+
+You need:
+
+- the [GNU Arm Embedded Toolchain](https://developer.arm.com/Tools%20and%20Software/GNU%20Toolchain),
+- `make`,
+- Python 3 (no extra packages).
+
+From the root of the repository, list the captures in the order you want the footswitch to step
+through them:
+
+```
+TOOLCHAIN=/usr/bin/arm-none-eabi- examples/nam_a2/build.sh clean.nam driven.nam
+```
+
+`TOOLCHAIN` is the path and prefix of your toolchain's programs; it defaults to
+`/opt/arm-gnu-toolchain/bin/arm-none-eabi-`. The patch is written to `build/nam_a2/` as a file
+ending in `.endl`. Each capture adds about 7.5 KB, so dozens fit in one patch.
+
+To load it, connect the Endless with a USB cable and copy the `.endl` file to the `ENDLESS` drive.
+The pedal takes the file and clears the drive.
+
+### Which captures work
+
+- The file must contain an **A2-Lite** model. Captures downloaded from
+  [TONE3000](https://www.tone3000.com/) in A2 format contain both A2-Lite and A2-Full, and the
+  build picks the Lite one. Older A1 captures do not work; the build stops and names the file.
+- The patch has no cabinet simulation. Use captures of an amp **with** its cabinet ("amp + cab",
+  or "full rig"), or the result will sound harsh.
+
+### Captures and licences
+
+No captures are included in this repository. Each capture has its own licence, chosen by whoever
+made it and shown on its download page. Many allow you to use the file but not to pass it on.
+Because a built patch contains the captures, only share a patch if the licence of every capture
+in it allows redistribution, and give credit where the licence asks for it.
+
+## How it works
+
+The engine is in [examples/nam_a2/A2Lite.h](examples/nam_a2/A2Lite.h). It was written for this
+pedal, whose difficulty is slow memory rather than slow arithmetic: the model's history does not
+fit in the processor's data cache. The engine therefore stores that history as 16-bit half floats
+and prefetches what the next layers will need, and its inner loop works on six samples at a time.
+The measurements behind these choices, and what was tried and did not help, are in
+[examples/nam_a2/NOTES.md](examples/nam_a2/NOTES.md).
+
+Half-float history costs a little accuracy: an error of -78 dB or lower against a
+double-precision reference on the captures tried, which is far below a capture's own modelling
+error.
+
+Other files in `examples/nam_a2/`:
+
+| File | Purpose |
+|---|---|
+| `PatchImpl.cpp` | The patch: controls, capture switching, LED. |
+| `build.sh` | Builds a patch from `.nam` files. |
+| `tools/nam_to_header.py` | Converts the A2-Lite models of `.nam` files into a C++ header. |
+| `test/` | Desktop check of the engine against an independent NumPy implementation. |
+| `Diagnostic.cpp` | A patch that reads CPU load out on the LED, for tuning the engine. |
+
+[CLAUDE.md](CLAUDE.md) records what was measured about the pedal itself (speed, memory, how the
+controls behave), which is useful for writing any patch.
+
+## Credits
+
+- [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler) by Steven Atkinson, and
+  the A2 architecture developed with [TONE3000](https://www.tone3000.com/).
+- The structure of the inner loop follows the generated kernels of
+  [tone-3000/embedded](https://github.com/tone-3000/embedded) (MIT). No code from it is used.
+- The FxPatch SDK by Polyend, described below.
+
 FxPatch SDK (BETA)
 ============
+
+The rest of this file is the README of the SDK this fork is built on.
 
 This is a Software Development Kit for implementing your own effects for the [Polyend Endless](https://polyend.com/endless/) pedal, using hand-crafted code instead of the product's AI-agent capabilities.
 
