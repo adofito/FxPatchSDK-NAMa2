@@ -12,11 +12,9 @@
 //   Footswitch  : next capture. The output dips to silence for about 150 ms while the model's
 //                 history refills with the new capture.
 //
-// LED: a loop of long magenta flashes, one per capture number (one flash for the first capture,
-// two for the second, and so on), followed by the average CPU load: one blue flash per ten
-// percent, then one yellow flash per percent, with dim white between flashes. Example: the
-// second capture at 46 % is 2 magenta, 4 blue, 6 yellow. Set kShowCpuLoad to false to leave the
-// load out.
+// LED: shows which capture is selected, by colour and by count. After a pause in dim white, it
+// blinks once for the first capture, twice for the second, and so on, with every blink in that
+// capture's colour: blue, magenta, yellow, green, cyan, beige, then the same colours again.
 //
 // The engine is fastest on multiples of six samples, and the firmware's block (128 samples) is
 // not one. Input that does not fill a group of six is carried over to the next call, which
@@ -40,8 +38,12 @@ namespace
 constexpr int kHalfFromDilation = 1;
 constexpr int kPrefetchLead = 2;
 
-// Whether the LED reads out the CPU load after the capture number.
-constexpr bool kShowCpuLoad = true;
+// LED colour of each capture; captures beyond the list reuse the colours from the start.
+constexpr Patch::Color kCaptureColors[] = {
+    Patch::Color::kBlue,       Patch::Color::kMagenta, Patch::Color::kLightYellow,
+    Patch::Color::kLightGreen, Patch::Color::kDimCyan, Patch::Color::kBeige,
+};
+constexpr int kCaptureColorCount = sizeof(kCaptureColors) / sizeof(kCaptureColors[0]);
 
 // CPU cycles available per sample: 720 MHz / 48 kHz.
 constexpr float kCyclesPerSample = 15000.0f;
@@ -223,17 +225,7 @@ class PatchImpl : public Patch
             tripped = true;
         }
 
-        // Average load, published roughly once per second.
         time += static_cast<uint32_t>(samples);
-        windowWork += work;
-        windowSamples += samples;
-        if (windowSamples >= kSampleRate)
-        {
-            loadPercent = static_cast<int>(
-              100.0f * windowWork / (static_cast<float>(windowSamples) * kCyclesPerSample) + 0.5f);
-            windowWork = 0.0f;
-            windowSamples = 0;
-        }
     }
 
     ParameterMetadata getParameterMetadata(int /* paramIdx */) override
@@ -285,45 +277,24 @@ class PatchImpl : public Patch
             return Color::kRed;
         }
 
-        // Timeline in slots: 4 per capture flash (3 on, 1 off), 1 gap, 2 per ten, 3 gap, 2 per
-        // unit, 3 gap. Without the load, the capture flashes are followed by a gap of 7.
+        // Timeline in slots of 0.3 s: for each blink one slot of colour and one of dim white,
+        // then a pause of four more slots of dim white that marks the start of the next count.
         constexpr uint32_t kSlotSamples = kSampleRate * 3 / 10;
-        uint32_t slot = (time - readoutStart) / kSlotSamples;
-        const uint32_t length =
-          4u * static_cast<uint32_t>(readoutCapture + 1) + 7u +
-          2u * static_cast<uint32_t>(readoutValue / 10 + readoutValue % 10);
+        constexpr uint32_t kPauseSlots = 4;
         const int capture = requestedCapture;
-        if (slot >= length || capture != readoutCapture)
+        uint32_t slot = (time - readoutStart) / kSlotSamples;
+        const uint32_t blinkSlots = 2u * static_cast<uint32_t>(readoutCapture + 1);
+        if (slot >= blinkSlots + kPauseSlots || capture != readoutCapture)
         {
-            // Start a new readout, latching the values so they cannot change half way through.
-            // A change of capture restarts it, so that the new number shows at once.
+            // Start a new count. A change of capture restarts it, so that the new capture shows
+            // at once.
             readoutCapture = capture;
-            readoutValue =
-              !kShowCpuLoad ? 0 : (loadPercent < 0 ? 0 : (loadPercent > 99 ? 99 : loadPercent));
             readoutStart = time;
             slot = 0;
         }
-        const uint32_t captureSlots = 4u * static_cast<uint32_t>(readoutCapture + 1);
-        const uint32_t tensSlots = 2u * static_cast<uint32_t>(readoutValue / 10);
-        const uint32_t unitsSlots = 2u * static_cast<uint32_t>(readoutValue % 10);
-
-        if (slot < captureSlots)
+        if (slot < 2u * static_cast<uint32_t>(readoutCapture + 1) && (slot & 1u) == 0)
         {
-            return (slot & 3u) != 3u ? Color::kMagenta : Color::kDimWhite;
-        }
-        slot -= captureSlots + 1u;
-        if (slot < tensSlots)
-        {
-            return (slot & 1u) == 0 ? Color::kBlue : Color::kDimWhite;
-        }
-        if (slot < tensSlots + 3u)
-        {
-            return Color::kDimWhite;
-        }
-        slot -= tensSlots + 3u;
-        if (slot < unitsSlots)
-        {
-            return (slot & 1u) == 0 ? Color::kLightYellow : Color::kDimWhite;
+            return kCaptureColors[readoutCapture % kCaptureColorCount];
         }
         return Color::kDimWhite;
     }
@@ -359,13 +330,9 @@ class PatchImpl : public Patch
     bool tripped = false;
     bool counterEnabled = false;
 
-    // CPU load measurement and its LED readout.
+    // Sample counter, and the LED's blink count: when it started and for which capture.
     uint32_t time = 0;
-    float windowWork = 0.0f;
-    int windowSamples = 0;
-    int loadPercent = 0;
     uint32_t readoutStart = 0;
-    int readoutValue = 0;
     int readoutCapture = 0;
 };
 
