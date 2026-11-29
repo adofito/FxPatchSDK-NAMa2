@@ -6,7 +6,8 @@
 //
 // Controls
 //   Left knob   : input gain, -20 dB to +20 dB (centre is 0 dB)
-//   Middle knob : tone, a high-cut filter from 500 Hz (fully left) to fully open (fully right)
+//   Middle knob : tone, a tilt EQ around 700 Hz. Centre is flat; left is darker (bass up 6 dB,
+//                 treble down 6 dB) and right is brighter (the opposite)
 //   Right knob  : output level, -30 dB to +10 dB
 //   Footswitch  : bypass on/off
 //
@@ -46,6 +47,11 @@ constexpr float kTripLoad = 0.85f;
 
 // Samples of muted output after start-up, while the network settles.
 constexpr int kSettleSamples = a2lite::kPrewarmSamples + 1024;
+
+// Tilt EQ: the signal is split at the pivot by a one-pole low-pass, and the two halves are given
+// opposite gains. The coefficient is 1 - exp(-2 pi 700 / 48000).
+constexpr float kTiltCoefficient = 0.087557f;
+constexpr float kTiltRangeDb = 6.0f;
 
 // The model's output lags its input by this many samples; see the note at the top.
 constexpr int kLatency = a2lite::kTile - 1;
@@ -160,8 +166,9 @@ class PatchImpl : public Patch
                                                                     : pendingCount;
                 for (int i = 0; i < ready; ++i)
                 {
-                    toneState += toneCoefficient * (pending[i] - toneState);
-                    float wet = outputGain * toneState;
+                    tiltLow += kTiltCoefficient * (pending[i] - tiltLow);
+                    const float tiltHigh = pending[i] - tiltLow;
+                    float wet = outputGain * (tiltLowGain * tiltLow + tiltHighGain * tiltHigh);
                     if (settle > 0)
                     {
                         --settle;
@@ -210,11 +217,10 @@ class PatchImpl : public Patch
         }
     }
 
-    ParameterMetadata getParameterMetadata(int paramIdx) override
+    ParameterMetadata getParameterMetadata(int /* paramIdx */) override
     {
-        // Gain and level start at their centre; tone starts fully open.
-        const bool tone = paramIdx == static_cast<int>(endless::ParamId::kParamMid);
-        return ParameterMetadata{ 0.0f, 1.0f, tone ? 1.0f : 0.5f };
+        // All three knobs start at their centre: 0 dB gain, flat tone, -10 dB level.
+        return ParameterMetadata{ 0.0f, 1.0f, 0.5f };
     }
 
     void setParamValue(int idx, float value) override
@@ -225,10 +231,11 @@ class PatchImpl : public Patch
         }
         else if (idx == static_cast<int>(endless::ParamId::kParamMid))
         {
-            // One-pole high cut, 500 Hz to 20 kHz on a logarithmic scale; fully open at the top.
-            const float cutoff = 500.0f * std::exp2(value * 5.3219f);
-            toneCoefficient =
-              value >= 0.99f ? 1.0f : 1.0f - std::exp(-6.2831853f * cutoff / kSampleRate);
+            // -6 dB to +6 dB of tilt. At the centre both gains are 1, and the two halves add
+            // back up to the unfiltered signal.
+            const float tilt = (value - 0.5f) * 2.0f * kTiltRangeDb;
+            tiltHighGain = decibelsToGain(tilt);
+            tiltLowGain = decibelsToGain(-tilt);
         }
         else if (idx == static_cast<int>(endless::ParamId::kParamRight))
         {
@@ -315,8 +322,9 @@ class PatchImpl : public Patch
 
     float inputGain = 1.0f;
     float outputGain = decibelsToGain(-10.0f);
-    float toneCoefficient = 1.0f;
-    float toneState = 0.0f;
+    float tiltLowGain = 1.0f;
+    float tiltHighGain = 1.0f;
+    float tiltLow = 0.0f;
     float mix = 1.0f;
 
     // Input not yet run through the model (fewer than six samples).
