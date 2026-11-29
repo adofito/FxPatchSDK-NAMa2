@@ -79,7 +79,7 @@ class PatchImpl : public Patch
         applySetup();
     }
 
-    void init() override { engine.loadWeights(kCaptureWeights); }
+    void init() override { engine.loadWeights(kCaptureWeights[0]); }
 
     void processAudio(std::span<float> audioBufferLeft, std::span<float> audioBufferRight) override
     {
