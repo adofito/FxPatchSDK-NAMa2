@@ -64,8 +64,10 @@ struct Signal
 alignas(8) uint32_t state[a2lite::stateBytes(a2lite::kNoHalf) / 4 + 2];
 a2lite::Engine engine;
 
-// Odd and even block sizes, multiples of six and not.
-constexpr int kBlocks[] = { 48, 42, 30, 7, 13, 48, 6, 1, 36, 47 };
+// Odd and even block sizes, multiples of six and not, up to the largest the engine takes.
+constexpr int kBlocks[] = {
+    a2lite::kMaxBlock, 42, 30, 7, 13, a2lite::kMaxBlock, 6, 1, 36, a2lite::kMaxBlock - 1,
+};
 constexpr int kSamples = 30000;
 
 void run(const char* name, int halfFromDilation)

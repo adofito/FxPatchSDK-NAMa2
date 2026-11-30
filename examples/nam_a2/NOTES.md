@@ -36,6 +36,11 @@ needed soon.
 | Half floats moved a word at a time, and the inner loop kept free of interruptions | 40 % |
 | Arithmetic alone (every dilation forced to 1, no prefetch) | 42 % |
 
+That last row was measured at the 54 % stage. Measured again after the later steps: the patch as
+it runs 40 %, without prefetching 46 %, arithmetic alone 35 %, arithmetic alone with the prefetch
+requests still issued 35 %. So memory costs 11 points without prefetching and 5 with it, and the
+requests themselves cost nothing measurable. `Diagnostic.cpp` is set up to repeat this.
+
 - **Half-float history** halves the memory traffic. It costs accuracy of -78 dB or better against
   a double-precision reference on the captures tried, far below a capture's own modelling error.
   Weights stay 32-bit: they are only 7.5 KB.
@@ -97,6 +102,22 @@ short-dilation layers alone.
 - Carrying input over so the engine only sees multiples of six: no measurable gain. It is still
   in the patch because it guarantees the fast path for any block size; it adds 5 samples of delay.
 - Loading two weights with one 64-bit load: no gain (47 %).
+- Other block sizes. Weights and each layer's recent history are re-fetched once per block, so
+  short blocks cost more: in one build sized for 132 (`-DA2LITE_MAX_BLOCK=132`, block chosen with
+  `setBlockLimit`), blocks of 24, 48, 96 and 132 samples measured 47 %, 41 %, 41 % and 41 %. From
+  48 up there is nothing to gain, and 48 needs the least stack and memory. In separate builds, 132
+  against 48 measured 41 % against 40 % as the patch runs, 46 % against 46 % without prefetching
+  and 37 % against 35 % for arithmetic alone. Where the remaining 5 points of memory cost go is
+  not explained.
+- Weights in fast memory. Copying the layers' weights (7.5 KB) onto the stack at the start of
+  every call and reading them from there: 39 % against 39 %, twice each. Neither the copy nor the
+  weights' usual place costs anything measurable, so the weights stay in the cache from call to
+  call; what memory still costs is in the history. (The option was removed again.) That run used
+  11 KB of stack without visible harm, but the stack has no detectable end (see `CLAUDE.md`), so
+  it is not evidence that so much is safe.
+- Changing the tile size to suit the cache line: not tried, because it cannot help. A stream
+  advances 6 bytes a sample whatever the tile size, so it needs the same lines either way, and a
+  tile of 8 needs 35 FPU registers.
 - Staggering loads between the multiply-accumulates, so that each load would issue alongside
   arithmetic: slower. Measured in isolation with `examples/MicroBench.cpp`, 18
   multiply-accumulates with their loads grouped first cost 1.6 cycles each for float history and

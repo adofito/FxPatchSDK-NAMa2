@@ -45,8 +45,17 @@ using Half = _Float16;
 constexpr int kChannels = 3;
 constexpr int kLayers = 23;
 constexpr int kHeadTaps = 16;
-constexpr int kMaxBlock = 48;
 constexpr int kTile = 6;
+
+// The most samples taken through all the layers in one go. Measured on the pedal, blocks of 48,
+// 96 and 132 samples cost the same CPU and blocks of 24 cost six points more; 48 needs the least
+// stack and memory. Define A2LITE_MAX_BLOCK to try another size; it must be a multiple of kTile
+// and even.
+#if !defined(A2LITE_MAX_BLOCK)
+#define A2LITE_MAX_BLOCK 48
+#endif
+constexpr int kMaxBlock = A2LITE_MAX_BLOCK;
+static_assert(kMaxBlock % kTile == 0);
 
 constexpr uint8_t kKernel[kLayers] = { 6, 6, 6, 6, 6, 6, 6, 6, 6,  6, 6, 6,
                                        6, 6, 15, 15, 6, 6, 6, 6, 6, 6, 6 };
@@ -309,6 +318,14 @@ class Engine
     // slower.
     void setPrefetch(int leadLayers) { prefetchLead = leadLayers; }
 
+    // For timing measurements only: takes at most this many samples through the layers at a
+    // time, where normally it is kMaxBlock. This lets one build compare block sizes; the rings
+    // stay sized for kMaxBlock.
+    void setBlockLimit(int samples)
+    {
+        blockLimit = samples < kTile ? kTile : (samples > kMaxBlock ? kMaxBlock : samples);
+    }
+
     // For timing measurements only: a positive value replaces every layer's dilation, which keeps
     // the history that is read inside the data cache. The output is then meaningless.
     void setDilationOverride(int dilation) { dilationOverride = dilation; }
@@ -318,7 +335,7 @@ class Engine
     {
         while (count > 0)
         {
-            const int n = count < kMaxBlock ? count : kMaxBlock;
+            const int n = count < blockLimit ? count : blockLimit;
             processBlock(in, out, n);
             in += n;
             out += n;
@@ -969,6 +986,7 @@ class Engine
 
     Ring rings[kLayers] = {};
     int dilationOverride = 0;
+    int blockLimit = kMaxBlock;
     int prefetchLead = 1;
     uint8_t* stateBegin = nullptr;
     uint8_t* stateEnd = nullptr;

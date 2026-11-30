@@ -5,7 +5,8 @@
 # Run from the repository root. Needs qemu-system-arm and the ARM toolchain (TOOLCHAIN, as for
 # build.sh). It builds engine_check.cpp for the Cortex-M7 twice, with half floats moved a word at
 # a time and with the plain code, runs both in QEMU and compares what they print. QEMU does not
-# model timing; this checks results only.
+# model timing; this checks results only. EXTRA_FLAGS adds compiler options to both builds, for
+# example EXTRA_FLAGS=-DA2LITE_MAX_BLOCK=132.
 set -e
 
 if [ $# -ne 1 ]; then
@@ -16,7 +17,8 @@ toolchain=${TOOLCHAIN:-/opt/arm-gnu-toolchain/bin/arm-none-eabi-}
 here=examples/nam_a2/test/qemu
 out=build/qemu
 flags="-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-sp-d16 -mfp16-format=ieee -O3
-       -fsingle-precision-constant -fno-exceptions -fno-rtti -ffunction-sections -Wall -Wextra"
+       -fsingle-precision-constant -fno-exceptions -fno-rtti -ffunction-sections -Wall -Wextra
+       $EXTRA_FLAGS"
 
 rm -rf "$out"
 mkdir -p "$out"

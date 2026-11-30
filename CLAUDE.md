@@ -40,8 +40,16 @@ version was not recorded. Detailed notes on the Neural Amp Modeler patch are in
   32-byte lines and 2 ways. Both are switched on. The core is a Cortex-M7 revision r1p1.
 - **Prefetch works.** A `__builtin_prefetch` (PLD) issued a few hundred cycles ahead hides about
   90 % of a miss.
-- **The stack is fast.** It is in on-chip RAM (address `0x200xxxxx`). About 3 KB of stack use in
-  the audio call works; the limit is unknown.
+- **The stack is fast, and of unknown size.** `processAudio` runs inside an interrupt handler, on
+  the main stack, which starts at the top of a 128 KB block of on-chip RAM at `0x20000000`; about
+  1.6 KB is already in use above the call (`examples/StackProbe.cpp`). The firmware does not fill
+  its stack with a pattern and nothing below it is protected, so the stack has no detectable
+  end: all 126 KB below the stack pointer hold data, with no run of zeros longer than 4.6 KB.
+  Using too much would overwrite whatever lies below without necessarily crashing. The NAM
+  patch uses about 3.3 KB and has run for hours; one experiment used 11 KB without visible harm,
+  which shows only that nothing noticed. Do not rely on more than a few KB.
+- **Overload locks the pedal because the audio runs in an interrupt:** nothing of lower priority,
+  including the controls, gets to run.
 - **Floating point:** set flush-to-zero in FPSCR during the audio call. Half floats (`__fp16`)
   convert in hardware. A 64-bit `vldr d` load assembles and runs with the SDK's flags.
 - **Check the compiled code.** The compiler readily undoes a careful ordering: it hoists loads
@@ -106,5 +114,5 @@ What follows from these:
 There is no debug output. What worked: measure in the patch, and read the result out on the LED
 as counted flashes (for example a marker flash, then one flash per ten, then one per unit), with
 a knob divided into zones, or the footswitch, to choose which measurement is shown.
-`examples/CpuProbe.cpp`, `examples/MicroBench.cpp`, `examples/CacheProbe.cpp` and
-`examples/nam_a2/Diagnostic.cpp` do this. Coarse colour bands were too ambiguous to be useful.
+`examples/CpuProbe.cpp`, `examples/MicroBench.cpp`, `examples/CacheProbe.cpp`,
+`examples/StackProbe.cpp` and `examples/nam_a2/Diagnostic.cpp` do this. Coarse colour bands were too ambiguous to be useful.

@@ -5,14 +5,16 @@
 // one blue flash per ten, one yellow flash per unit. Dim white is the gap between flashes, and
 // steady dim white means the measurement is still being taken.
 //
-//   1. No prefetching.
-//   2. Prefetching two layers ahead (the setting the patch uses).
-//   3. The same as 1 again.
-//   4. The same as 2 again.
+//   1. The patch's settings: real dilations, prefetching two layers ahead.
+//   2. Real dilations, no prefetching. The difference from 1 is what prefetching saves.
+//   3. Every dilation set to 1, no prefetching: arithmetic alone, since the history that is read
+//      then stays in the cache. The sound is meaningless.
+//   4. Every dilation set to 1, prefetching on: arithmetic plus the overhead of prefetching.
+//      The sound is meaningless.
 //
-// All four read out the CPU load in %, and the amp model is audible in all of them. History is
-// stored as half floats. Measurements 3 and 4 repeat 1 and 2 so that a difference can be told
-// from run-to-run variation. To compare something else, change kSetups.
+// All four read out the CPU load in %. History is stored as half floats. The difference between
+// 1 and 3 is what memory still costs. To compare something else, change kSetups; the block limit
+// compares block sizes (build with -DA2LITE_MAX_BLOCK=132 for limits above 48).
 //
 // Left knob: input gain, -20 dB to +20 dB. Middle knob: output level, -30 dB to +10 dB.
 // Footswitch: bypass on/off; also clears a safety trip (solid red LED).
@@ -37,9 +39,16 @@ constexpr int kSettleSamples = a2lite::kPrewarmSamples + 1024;
 struct EngineSetup
 {
     int prefetchLead;
+    int dilationOverride; // 0 for the model's own dilations
+    int blockLimit;       // samples per pass through the layers
 };
 constexpr int kEngineModes = 4;
-constexpr EngineSetup kSetups[kEngineModes] = { { 0 }, { 2 }, { 0 }, { 2 } };
+constexpr EngineSetup kSetups[kEngineModes] = {
+    { 2, 0, a2lite::kMaxBlock },
+    { 0, 0, a2lite::kMaxBlock },
+    { 0, 1, a2lite::kMaxBlock },
+    { 2, 1, a2lite::kMaxBlock },
+};
 
 inline uint32_t readFpscr()
 {
@@ -214,6 +223,8 @@ class PatchImpl : public Patch
         const EngineSetup& setup = kSetups[activeMode];
         engine.setState(stateMemory, 1);
         engine.setPrefetch(setup.prefetchLead);
+        engine.setDilationOverride(setup.dilationOverride);
+        engine.setBlockLimit(setup.blockLimit);
         settle = kSettleSamples;
     }
 
