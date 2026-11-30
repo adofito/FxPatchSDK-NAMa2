@@ -18,6 +18,8 @@
     --bad-bg: #fbeae8;
     --good-bg: #e7f3ea;
     --good: #1d6b35;
+    --warn-bg: #fbf1d9;
+    --warn: #6b4a00;
     color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -33,6 +35,8 @@
         --bad-bg: #3a1c19;
         --good-bg: #17301e;
         --good: #8fd4a3;
+        --warn-bg: #3a2f12;
+        --warn: #f0cf7a;
     }
 }
 * { box-sizing: border-box; }
@@ -94,6 +98,7 @@ ol#captures li {
 .message { border-radius: 8px; padding: 0.6rem 0.8rem; margin-top: 0.8rem; font-size: 0.95rem; }
 .message.bad { background: var(--bad-bg); color: var(--bad); }
 .message.good { background: var(--good-bg); color: var(--good); }
+.message.warn { background: var(--warn-bg); color: var(--warn); }
 .message ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
 table { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
@@ -148,8 +153,10 @@ into an amp modeller. Everything happens in your browser: your files are not upl
     <h2><span class="step">2</span>Make the patch</h2>
     <div class="actions">
         <button id="make" class="primary" disabled>Download patch</button>
-        <button id="share" hidden>Share or save to&hellip;</button>
+        <button id="share" hidden>Share&hellip;</button>
     </div>
+    <p class="note" style="margin:0.7rem 0 0">Save the patch on this device, not straight onto the
+    pedal's drive. See step 3.</p>
     <div id="make-message" class="message good" role="status" hidden></div>
 </section>
 
@@ -158,9 +165,13 @@ into an amp modeller. Everything happens in your browser: your files are not upl
     <ul class="plain">
         <li>Connect the Endless to this device with a USB cable. It appears as a drive called
         <strong>ENDLESS</strong>.</li>
-        <li>Copy the downloaded <code>.endl</code> file onto that drive.</li>
+        <li>Copy the downloaded <code>.endl</code> file from this device onto that drive.</li>
         <li>The pedal takes the file and empties the drive, so an empty drive afterwards is normal.</li>
     </ul>
+    <div class="message warn"><strong>Download first, then copy.</strong> Do not choose the
+    ENDLESS drive as the place to download or save the patch. A browser writes a download in
+    pieces, and the pedal tries to load the file as soon as it appears, before it is complete, so
+    loading is likely to fail. Copying a finished file onto the drive works.</div>
 </section>
 
 <section class="card">
@@ -392,14 +403,15 @@ into an amp modeller. Everything happens in your browser: your files are not upl
             link.remove();
             setTimeout(() => URL.revokeObjectURL(url), 60000);
             message.className = "message good";
-            show(message, "Downloaded " + summary(file) + ". Now copy it to the ENDLESS drive.");
+            show(message, "Downloaded " + summary(file) +
+                ". Now copy it from this device to the ENDLESS drive (see step 3).");
         } catch (error) {
             message.className = "message bad";
             show(message, error.message);
         }
     });
 
-    // On phones, the share sheet can save straight to the pedal's drive ("Save to Files").
+    // On phones, the share sheet is a way to save the patch to the device or send it elsewhere.
     function canShareFiles() {
         try {
             const probe = new File([new Uint8Array(1)], PATCH_NAME, { type: "application/octet-stream" });
@@ -416,7 +428,8 @@ into an amp modeller. Everything happens in your browser: your files are not upl
                 const file = makePatch();
                 await navigator.share({ files: [file] });
                 message.className = "message good";
-                show(message, "Shared " + summary(file) + ".");
+                show(message, "Shared " + summary(file) +
+                    ". If you saved it, save it on this device first and then copy it to the ENDLESS drive.");
             } catch (error) {
                 if (error.name !== "AbortError") {
                     message.className = "message bad";

@@ -96,6 +96,10 @@ building with the same captures.
 Connect the Endless with a USB cable and copy the `.endl` file to the `ENDLESS` drive. The pedal
 takes the file and clears the drive.
 
+Save the file on your computer or phone first and then copy it across. Do not download or save a
+patch straight onto the `ENDLESS` drive: a browser writes a download in pieces, and the pedal
+tries to load the file before it is complete, so loading is likely to fail.
+
 ### Which captures work
 
 - The file must contain an **A2-Lite** model. Captures downloaded from
