@@ -33,12 +33,14 @@ std::vector<float> readFloats(const char* path)
     return values;
 }
 
-std::vector<float> runEngine(const std::vector<float>& in, int halfFromDilation, int block)
+std::vector<float> runEngine(const std::vector<float>& in, int halfFromDilation, int block,
+                             bool newestFromInput)
 {
     static a2lite::Engine engine;
     std::vector<uint32_t> state(a2lite::stateBytes(halfFromDilation) / 4 + 1);
     engine.loadWeights(kCaptureTable.weights[0]);
     engine.setState(state.data(), halfFromDilation);
+    engine.setNewestTapFromInput(newestFromInput);
     engine.prewarm();
     std::vector<float> out(in.size());
     for (size_t start = 0; start < in.size(); start += block)
@@ -104,6 +106,7 @@ int main(int argc, char** argv)
         const char* name;
         int halfFromDilation;
         int block;
+        bool newestFromInput = false;
     };
     const Case cases[] = {
         { "float history, block 64", a2lite::kNoHalf, 64 },
@@ -114,12 +117,18 @@ int main(int argc, char** argv)
         { "half for dilation >= 41", 41, 64 },
         { "half for dilation >= 17", 17, 64 },
         { "half for every layer", 1, 64 },
+        { "float, newest tap direct", a2lite::kNoHalf, 64, true },
+        { "float, direct, block 7", a2lite::kNoHalf, 7, true },
+        { "half >= 41, newest direct", 41, 64, true },
+        { "half everywhere, direct", 1, 64, true },
+        { "half everywhere, direct, 7", 1, 7, true },
     };
     std::printf("%-28s %10s %12s %12s\n", "case", "state KB", "ESR dB", "peak err dB");
     bool ok = true;
     for (const Case& c : cases)
     {
-        const std::vector<float> out = runEngine(in, c.halfFromDilation, c.block);
+        const std::vector<float> out =
+          runEngine(in, c.halfFromDilation, c.block, c.newestFromInput);
         const double esr = esrDb(reference, out);
         std::printf("%-28s %10.1f %12.1f %12.1f\n", c.name,
                     static_cast<double>(a2lite::stateBytes(c.halfFromDilation)) / 1024.0, esr,

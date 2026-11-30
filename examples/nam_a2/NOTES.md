@@ -5,7 +5,7 @@ Background for anyone changing `A2Lite.h` or the patch. The CPU figures were rea
 
 ## Result
 
-One A2-Lite model runs in mono at about 46 % CPU and sounds right. A2-Full is not feasible: it
+One A2-Lite model runs in mono at about 45 % CPU and sounds right. A2-Full is not feasible: it
 needs about seven times the arithmetic (11,768 multiply-accumulates per sample against 1,728).
 
 ## The architecture, as implemented
@@ -32,6 +32,7 @@ needed soon.
 | History as half floats | 62 % |
 | Kernel reworked into tiles of six samples | 54 % |
 | Prefetching the next layers' weights, write area and history | 46 % |
+| Newest tap read from the block's input instead of the ring | 45 % |
 | Arithmetic alone (every dilation forced to 1, no prefetch) | 42 % |
 
 - **Half-float history** halves the memory traffic. It costs accuracy of -78 dB or better against
@@ -42,6 +43,10 @@ needed soon.
   waits on the previous one. Loads are pinned ahead of the arithmetic with an empty `asm`, and
   the kernels are compiled with `no-schedule-insns2`. The structure follows the generated
   kernels of tone-3000/embedded (MIT); no code from it is used.
+- **The newest tap** of each layer reads the block's input directly. Those values have just been
+  stored in the ring as halves; reading the float copy saves 69 of the 468 load-and-convert steps
+  per sample, and that tap is no longer rounded (about 1.5 to 2 dB less error). Measured in the
+  diagnostic as 47 % against 45 %, twice each.
 - **Prefetching** covers everything the next two layers will touch, one cache line per tap
   computed. An earlier version that only fetched old history for the long-dilation layers gained
   one or two points; the knock-on evictions are what matter.

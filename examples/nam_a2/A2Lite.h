@@ -233,6 +233,11 @@ class Engine
     // slower.
     void setPrefetch(int leadLayers) { prefetchLead = leadLayers; }
 
+    // Whether each layer's newest tap reads the block's input directly, in full precision,
+    // instead of reading it back from the ring. On by default: measured on the pedal it saves two
+    // points of CPU (47 % to 45 %), and it removes the rounding of that tap.
+    void setNewestTapFromInput(bool enabled) { newestFromInput = enabled; }
+
     // For timing measurements only: a positive value replaces every layer's dilation, which keeps
     // the history that is read inside the data cache. The output is then meaningless.
     void setDilationOverride(int dilation) { dilationOverride = dilation; }
@@ -422,7 +427,7 @@ class Engine
     // `position`. `h` is the layer input on entry and the next layer's input on exit; `head`
     // accumulates the activations of every layer. Weights: conv [tap][in][out], conv bias,
     // mixin, 1x1 [in][out], 1x1 bias.
-    template <int K, typename T>
+    template <int K, typename T, bool NewestFromInput>
     [[gnu::noinline]] static void layerBlock(const float* __restrict w, const T* __restrict ring,
                                              int position, int columns, int dilation,
                                              const float* __restrict x, float* __restrict h,
@@ -452,26 +457,40 @@ class Engine
             A2LITE_EACH18(A2LITE_INIT)
 #undef A2LITE_INIT
             const float* __restrict wk = w;
-            for (int k = 0; k < K; ++k)
+// One tap: six columns starting at `xk`, three channels each, against nine weights.
+#define A2LITE_TAP(xk)                                                                            \
+    for (int j = 0; j < kChannels; ++j)                                                           \
+    {                                                                                             \
+        float x0 = (xk)[j];                                                                       \
+        float x1 = (xk)[3 + j];                                                                   \
+        float x2 = (xk)[6 + j];                                                                   \
+        float x3 = (xk)[9 + j];                                                                   \
+        float x4 = (xk)[12 + j];                                                                  \
+        float x5 = (xk)[15 + j];                                                                  \
+        float w0 = wk[0];                                                                         \
+        float w1 = wk[1];                                                                         \
+        float w2 = wk[2];                                                                         \
+        wk += 3;                                                                                  \
+        A2LITE_PIN9(x0, x1, x2, x3, x4, x5, w0, w1, w2);                                          \
+        A2LITE_MAC18(a, w0, w1, w2, x0, x1, x2, x3, x4, x5);                                      \
+    }
+            const int ringTaps = NewestFromInput ? K - 1 : K;
+            for (int k = 0; k < ringTaps; ++k)
             {
                 prefetcher.tick();
                 const T* __restrict xk = tap[k] + f * 3;
-                for (int j = 0; j < kChannels; ++j)
-                {
-                    float x0 = xk[j];
-                    float x1 = xk[3 + j];
-                    float x2 = xk[6 + j];
-                    float x3 = xk[9 + j];
-                    float x4 = xk[12 + j];
-                    float x5 = xk[15 + j];
-                    float w0 = wk[0];
-                    float w1 = wk[1];
-                    float w2 = wk[2];
-                    wk += 3;
-                    A2LITE_PIN9(x0, x1, x2, x3, x4, x5, w0, w1, w2);
-                    A2LITE_MAC18(a, w0, w1, w2, x0, x1, x2, x3, x4, x5);
-                }
+                A2LITE_TAP(xk)
             }
+            if (NewestFromInput)
+            {
+                // The newest tap reads what this block has just put in the ring. The same values
+                // are still in `h`, in full precision and with no conversion to do. The residual
+                // below only overwrites this tile's part of `h` once its convolution is done.
+                prefetcher.tick();
+                const float* __restrict xk = h + f * 3;
+                A2LITE_TAP(xk)
+            }
+#undef A2LITE_TAP
 
             // Input mixin.
             {
@@ -538,11 +557,23 @@ class Engine
             float z2 = bias[2];
             for (int k = 0; k < K; ++k)
             {
-                const T* p = tap[k] + f * 3;
                 const float* wk = w + k * 9;
-                const float p0 = p[0];
-                const float p1 = p[1];
-                const float p2 = p[2];
+                float p0;
+                float p1;
+                float p2;
+                if (NewestFromInput && k == K - 1)
+                {
+                    p0 = h[f * 3];
+                    p1 = h[f * 3 + 1];
+                    p2 = h[f * 3 + 2];
+                }
+                else
+                {
+                    const T* p = tap[k] + f * 3;
+                    p0 = p[0];
+                    p1 = p[1];
+                    p2 = p[2];
+                }
                 z0 += wk[0] * p0 + wk[3] * p1 + wk[6] * p2;
                 z1 += wk[1] * p0 + wk[4] * p1 + wk[7] * p2;
                 z2 += wk[2] * p0 + wk[5] * p1 + wk[8] * p2;
@@ -573,12 +604,21 @@ class Engine
 
     template <int K, typename T>
     static void runLayer(const float* w, Ring& ring, int dilation, const float* x, float* h,
-                         float* head, int n, bool last, Prefetcher& prefetcher)
+                         float* head, int n, bool last, Prefetcher& prefetcher,
+                         bool newestFromInput)
     {
         T* data = reinterpret_cast<T*>(ring.data);
         pushBlock<T>(data, ring.writePosition, ring.columns, h, n);
-        layerBlock<K, T>(w, data, ring.writePosition, ring.columns, dilation, x, h, head, n, last,
-                         prefetcher);
+        if (newestFromInput)
+        {
+            layerBlock<K, T, true>(w, data, ring.writePosition, ring.columns, dilation, x, h, head,
+                                   n, last, prefetcher);
+        }
+        else
+        {
+            layerBlock<K, T, false>(w, data, ring.writePosition, ring.columns, dilation, x, h,
+                                    head, n, last, prefetcher);
+        }
         ring.writePosition += n;
         if (ring.writePosition >= ring.columns)
         {
@@ -665,20 +705,20 @@ class Engine
             {
                 if (kKernel[i] == 6)
                 {
-                    runLayer<6, Half>(w, ring, dilation, x, h, head, n, last, prefetcher);
+                    runLayer<6, Half>(w, ring, dilation, x, h, head, n, last, prefetcher, newestFromInput);
                 }
                 else
                 {
-                    runLayer<15, Half>(w, ring, dilation, x, h, head, n, last, prefetcher);
+                    runLayer<15, Half>(w, ring, dilation, x, h, head, n, last, prefetcher, newestFromInput);
                 }
             }
             else if (kKernel[i] == 6)
             {
-                runLayer<6, float>(w, ring, dilation, x, h, head, n, last, prefetcher);
+                runLayer<6, float>(w, ring, dilation, x, h, head, n, last, prefetcher, newestFromInput);
             }
             else
             {
-                runLayer<15, float>(w, ring, dilation, x, h, head, n, last, prefetcher);
+                runLayer<15, float>(w, ring, dilation, x, h, head, n, last, prefetcher, newestFromInput);
             }
         }
 
@@ -713,6 +753,7 @@ class Engine
 
     Ring rings[kLayers] = {};
     int dilationOverride = 0;
+    bool newestFromInput = true;
     int prefetchLead = 1;
     uint8_t* stateBegin = nullptr;
     uint8_t* stateEnd = nullptr;

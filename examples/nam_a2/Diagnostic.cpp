@@ -1,19 +1,18 @@
 // CPU diagnostic for the NAM A2-Lite engine on the Endless.
 //
-// The right knob selects one of six measurements, from fully left to fully right. The LED shows
+// The right knob selects one of four measurements, from fully left to fully right. The LED shows
 // the measurement number as long magenta flashes, then the result: one green flash per hundred,
 // one blue flash per ten, one yellow flash per unit. Dim white is the gap between flashes, and
 // steady dim white means the measurement is still being taken.
 //
-//   1. No prefetching.
-//   2. Prefetching one layer ahead.
-//   3. Two layers ahead (the setting the patch uses).
-//   4. Three layers ahead.
-//   5. Four layers ahead.
-//   6. Six layers ahead.
+//   1. Each layer's newest tap read back from the ring (the original behaviour).
+//   2. Each layer's newest tap read from the block's input, in full precision.
+//   3. The same as 1 again.
+//   4. The same as 2 again.
 //
-// All six read out the CPU load in %, and the amp model is audible in all of them. History is
-// stored as half floats.
+// All four read out the CPU load in %, and the amp model is audible in all of them. History is
+// stored as half floats and prefetched two layers ahead. Measurements 3 and 4 repeat 1 and 2 so
+// that a difference can be told from run-to-run variation.
 //
 // Left knob: input gain, -20 dB to +20 dB. Middle knob: output level, -30 dB to +10 dB.
 // Footswitch: bypass on/off; also clears a safety trip (solid red LED).
@@ -27,7 +26,7 @@
 
 namespace
 {
-constexpr int kModes = 6;
+constexpr int kModes = 4;
 
 // CPU cycles available per sample: 720 MHz / 48 kHz.
 constexpr float kCyclesPerSample = 15000.0f;
@@ -37,10 +36,10 @@ constexpr int kSettleSamples = a2lite::kPrewarmSamples + 1024;
 
 struct EngineSetup
 {
-    int prefetchLead;
+    bool newestFromInput;
 };
-constexpr int kEngineModes = 6;
-constexpr EngineSetup kSetups[kEngineModes] = { { 0 }, { 1 }, { 2 }, { 3 }, { 4 }, { 6 } };
+constexpr int kEngineModes = 4;
+constexpr EngineSetup kSetups[kEngineModes] = { { false }, { true }, { false }, { true } };
 
 inline uint32_t readFpscr()
 {
@@ -214,7 +213,8 @@ class PatchImpl : public Patch
         }
         const EngineSetup& setup = kSetups[activeMode];
         engine.setState(stateMemory, 1);
-        engine.setPrefetch(setup.prefetchLead);
+        engine.setPrefetch(2);
+        engine.setNewestTapFromInput(setup.newestFromInput);
         settle = kSettleSamples;
     }
 
