@@ -33,8 +33,11 @@ version was not recorded. Detailed notes on the Neural Amp Modeler patch are in
   dead and the pedal has to be unplugged. Anything experimental should time each call and switch
   itself off above 85 % (the "safety trip" in the examples).
 - **Memory is slow.** The patch image, its data and the working buffer are all in external RAM at
-  `0x80000000`, reached through the data cache (assumed 32 KB; not measured). Reading a cache
-  line that is not in the cache costs about 186 cycles, as much as roughly 100 multiplies.
+  `0x80000000`, reached through the data cache. Reading a cache line that is not in the cache
+  costs about 186 cycles, as much as roughly 100 multiplies.
+- **Caches**, as the processor reports them (`examples/CacheProbe.cpp`): the data cache is 32 KB
+  with 32-byte lines and 4 ways, so 1,024 lines in 256 sets; the instruction cache is 32 KB with
+  32-byte lines and 2 ways. Both are switched on. The core is a Cortex-M7 revision r1p1.
 - **Prefetch works.** A `__builtin_prefetch` (PLD) issued a few hundred cycles ahead hides about
   90 % of a miss.
 - **The stack is fast.** It is in on-chip RAM (address `0x200xxxxx`). About 3 KB of stack use in
@@ -102,5 +105,6 @@ What follows from these:
 
 There is no debug output. What worked: measure in the patch, and read the result out on the LED
 as counted flashes (for example a marker flash, then one flash per ten, then one per unit), with
-a knob divided into zones to choose which measurement is shown. `examples/CpuProbe.cpp`,
-`examples/MicroBench.cpp` and `examples/nam_a2/Diagnostic.cpp` do this. Coarse colour bands were too ambiguous to be useful.
+a knob divided into zones, or the footswitch, to choose which measurement is shown.
+`examples/CpuProbe.cpp`, `examples/MicroBench.cpp`, `examples/CacheProbe.cpp` and
+`examples/nam_a2/Diagnostic.cpp` do this. Coarse colour bands were too ambiguous to be useful.
