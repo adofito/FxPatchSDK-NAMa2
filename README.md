@@ -45,10 +45,23 @@ Things to know:
   an overloaded patch locks the pedal up until it is unplugged. Press the footswitch to switch
   the model back on. It has not triggered in normal use.
 
-## Building a patch from your captures
+## Making a patch from your captures
 
-The pedal cannot load `.nam` files itself, so the captures are compiled into the patch. To change
-captures you build a new patch.
+The pedal cannot load `.nam` files itself, so the captures are put into the patch. To change
+captures you make a new patch. A patch holds up to eight.
+
+### In a browser
+
+The page in [docs/](docs/) does this without installing anything: choose your `.nam` files, put
+them in order, and download the patch. It runs entirely in the browser, on a phone or a computer,
+and your files are not uploaded anywhere. It works by filling the captures into a prebuilt patch,
+`docs/nam_a2_template.endl`.
+
+To use it, either open the published page, if this repository has GitHub Pages switched on for the
+`docs/` folder, or download the `docs/` folder and open `index.html`. Opened from a file, the page
+will ask you to point it at `nam_a2_template.endl`.
+
+### From the command line
 
 You need:
 
@@ -65,10 +78,17 @@ TOOLCHAIN=/usr/bin/arm-none-eabi- examples/nam_a2/build.sh clean.nam driven.nam
 
 `TOOLCHAIN` is the path and prefix of your toolchain's programs; it defaults to
 `/opt/arm-gnu-toolchain/bin/arm-none-eabi-`. The patch is written to `build/nam_a2/` as a file
-ending in `.endl`. Each capture adds about 7.5 KB, so dozens fit in one patch.
+ending in `.endl`.
 
-To load it, connect the Endless with a USB cable and copy the `.endl` file to the `ENDLESS` drive.
-The pedal takes the file and clears the drive.
+If you change the patch's code, rebuild the template that the web page uses with
+`examples/nam_a2/build.sh --template`, and check the page still agrees with the build script:
+`node examples/nam_a2/test/web_test.js build/nam_a2/nam_a2_*.endl first.nam second.nam` after
+building with the same captures.
+
+### Loading the patch
+
+Connect the Endless with a USB cable and copy the `.endl` file to the `ENDLESS` drive. The pedal
+takes the file and clears the drive.
 
 ### Which captures work
 
@@ -104,8 +124,9 @@ Other files in `examples/nam_a2/`:
 |---|---|
 | `PatchImpl.cpp` | The patch: controls, capture switching, LED. |
 | `build.sh` | Builds a patch from `.nam` files. |
-| `tools/nam_to_header.py` | Converts the A2-Lite models of `.nam` files into a C++ header. |
-| `test/` | Desktop check of the engine against an independent NumPy implementation. |
+| `Captures.h` | The table of capture slots inside the patch, which the web page fills in. |
+| `tools/nam_to_captures.py` | Converts the A2-Lite models of `.nam` files into that table. |
+| `test/` | Desktop checks: the engine against an independent NumPy implementation, and the web page's generator against the build script. |
 | `Diagnostic.cpp` | A patch that reads CPU load out on the LED, for tuning the engine. |
 
 [CLAUDE.md](CLAUDE.md) records what was measured about the pedal itself (speed, memory, how the

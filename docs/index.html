@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NAM patch maker for the Polyend Endless</title>
+<meta name="description" content="Turn Neural Amp Modeler A2 captures into a patch for the Polyend Endless pedal, in your browser.">
+<style>
+:root {
+    --page: #f4f2ee;
+    --card: #ffffff;
+    --ink: #1c1b19;
+    --muted: #625f58;
+    --line: #dcd8d0;
+    --accent: #1f5fbf;
+    --accent-ink: #ffffff;
+    --bad: #a3271f;
+    --bad-bg: #fbeae8;
+    --good-bg: #e7f3ea;
+    --good: #1d6b35;
+    color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --page: #161513;
+        --card: #211f1c;
+        --ink: #ece9e3;
+        --muted: #a39f96;
+        --line: #38352f;
+        --accent: #7fb0ff;
+        --accent-ink: #0d1a2e;
+        --bad: #ff9d94;
+        --bad-bg: #3a1c19;
+        --good-bg: #17301e;
+        --good: #8fd4a3;
+    }
+}
+* { box-sizing: border-box; }
+body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+main { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+h1 { font-size: 1.6rem; line-height: 1.2; margin: 0.5rem 0 0.4rem; }
+h2 { font-size: 1.1rem; margin: 0 0 0.6rem; }
+p { margin: 0 0 0.8rem; }
+a { color: var(--accent); }
+.lead { color: var(--muted); margin-bottom: 1.4rem; }
+.card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 1.1rem;
+    margin-bottom: 1rem;
+}
+.step {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 1.6rem; height: 1.6rem; margin-right: 0.45rem;
+    border-radius: 50%; background: var(--ink); color: var(--card);
+    font-size: 0.9rem; font-weight: 600;
+}
+button, .button {
+    font: inherit; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: var(--card); color: var(--ink);
+    padding: 0.55rem 0.9rem;
+}
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+button.icon { padding: 0.35rem 0.6rem; min-width: 2.3rem; }
+button:focus-visible, .button:focus-visible, input:focus-visible + .button { outline: 3px solid var(--accent); outline-offset: 2px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#drop {
+    border: 2px dashed var(--line); border-radius: 10px;
+    padding: 1rem; text-align: center; color: var(--muted);
+}
+#drop.over { border-color: var(--accent); color: var(--ink); }
+#drop .button { display: inline-block; margin-bottom: 0.5rem; color: var(--ink); }
+ol#captures { list-style: none; margin: 0.9rem 0 0; padding: 0; }
+ol#captures li {
+    display: flex; align-items: center; gap: 0.7rem;
+    padding: 0.6rem 0; border-top: 1px solid var(--line);
+}
+.led { flex: none; text-align: center; width: 4.2rem; font-size: 0.8rem; color: var(--muted); }
+.dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; margin-bottom: 2px; }
+.dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.25); }
+.what { flex: 1; min-width: 0; }
+.what strong { display: block; overflow-wrap: anywhere; }
+.what span { display: block; font-size: 0.85rem; color: var(--muted); overflow-wrap: anywhere; }
+.row-buttons { flex: none; display: flex; gap: 0.3rem; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.message { border-radius: 8px; padding: 0.6rem 0.8rem; margin-top: 0.8rem; font-size: 0.95rem; }
+.message.bad { background: var(--bad-bg); color: var(--bad); }
+.message.good { background: var(--good-bg); color: var(--good); }
+.message ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+table { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
+th, td { text-align: left; vertical-align: top; padding: 0.4rem 0.6rem 0.4rem 0; border-top: 1px solid var(--line); }
+th { white-space: nowrap; font-weight: 600; }
+ul.plain { margin: 0; padding-left: 1.2rem; }
+ul.plain li { margin-bottom: 0.4rem; }
+footer { color: var(--muted); font-size: 0.85rem; margin-top: 1.5rem; }
+@media (max-width: 30rem) {
+    ol#captures li { flex-wrap: wrap; }
+    .row-buttons { width: 100%; justify-content: flex-end; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>NAM patch maker for the Polyend Endless</h1>
+<p class="lead">Pick up to eight Neural Amp Modeler captures and get a patch that turns the Endless
+into an amp modeller. Everything happens in your browser: your files are not uploaded anywhere.</p>
+
+<div id="template-problem" class="card" hidden>
+    <h2>The patch template could not be loaded</h2>
+    <p>This page fills captures into a prebuilt patch, <code>nam_a2_template.endl</code>, which
+    should sit next to it. If you opened the page from a file on your computer, choose that
+    template file here:</p>
+    <label>
+        <input type="file" id="template-input" class="visually-hidden">
+        <span class="button">Choose the template file</span>
+    </label>
+    <div id="template-message" class="message bad" hidden></div>
+</div>
+
+<section class="card">
+    <h2><span class="step">1</span>Add your captures</h2>
+    <div id="drop">
+        <label>
+            <input type="file" id="capture-input" class="visually-hidden" multiple>
+            <span class="button">Choose .nam files</span>
+        </label>
+        <div>or drop them here</div>
+    </div>
+    <p class="note" style="margin-top:0.7rem">Use captures in <strong>A2</strong> format of an amp
+    <strong>together with its cabinet</strong>. The pedal has no cabinet simulation, so an
+    amp-only capture will sound harsh.</p>
+    <div id="capture-message" class="message bad" role="alert" hidden></div>
+    <ol id="captures" aria-label="Captures in the patch, in footswitch order"></ol>
+    <p id="order-note" class="note" hidden style="margin-top:0.6rem">The footswitch steps through
+    the captures in this order. The LED shows which one is selected by colour and number of blinks.</p>
+</section>
+
+<section class="card">
+    <h2><span class="step">2</span>Make the patch</h2>
+    <div class="actions">
+        <button id="make" class="primary" disabled>Download patch</button>
+        <button id="share" hidden>Share or save to&hellip;</button>
+    </div>
+    <div id="make-message" class="message good" role="status" hidden></div>
+</section>
+
+<section class="card">
+    <h2><span class="step">3</span>Load it onto the pedal</h2>
+    <ul class="plain">
+        <li>Connect the Endless to this device with a USB cable. It appears as a drive called
+        <strong>ENDLESS</strong>.</li>
+        <li>Copy the downloaded <code>.endl</code> file onto that drive.</li>
+        <li>The pedal takes the file and empties the drive, so an empty drive afterwards is normal.</li>
+    </ul>
+</section>
+
+<section class="card">
+    <h2>Using the patch</h2>
+    <table>
+        <tr><th>Left knob</th><td>Input gain, &minus;20 to +20 dB. Centre is 0 dB.</td></tr>
+        <tr><th>Middle knob</th><td>Tone. Centre is flat, left is darker, right is brighter.</td></tr>
+        <tr><th>Right knob</th><td>Output level.</td></tr>
+        <tr><th>Footswitch</th><td>Next capture. The sound dips for a moment while it changes.</td></tr>
+        <tr><th>LED</th><td>Blinks once for the first capture, twice for the second, and so on,
+        each in its own colour.</td></tr>
+    </table>
+    <ul class="plain note" style="margin-top:0.8rem">
+        <li>The patch is mono: left input to left output.</li>
+        <li>Captures are brought to the same loudness, so switching does not change the volume.</li>
+        <li>After power-up each knob counts as centred until you move it. That is how the pedal
+        works.</li>
+        <li>A steady red LED means the patch switched the model off to protect the pedal from
+        overload. Press the footswitch to switch it back on.</li>
+    </ul>
+</section>
+
+<section class="card">
+    <h2>About captures and licences</h2>
+    <p class="note">Captures are made by other people and each has its own licence, shown where
+    you downloaded it. Many may be used freely but not passed on. A patch made here contains your
+    captures, so only share it if every capture's licence allows that.</p>
+</section>
+
+<footer>
+    An unofficial project, not affiliated with Polyend, TONE3000 or the Neural Amp Modeler
+    authors. Source and details:
+    <a href="https://github.com/xavier-andrade/FxPatchSDK-NAMa2">github.com/xavier-andrade/FxPatchSDK-NAMa2</a>.
+</footer>
+</main>
+
+<script src="nam_patch.js"></script>
+<script>
+"use strict";
+(function () {
+    const TEMPLATE_URL = "nam_a2_template.endl";
+    const PATCH_NAME = "nam_a2.endl";
+    // The pedal's LED colour for each capture, in order, then repeating (kCaptureColors in the
+    // patch). The swatches are approximations of what the pedal shows.
+    const LED_COLORS = [
+        { name: "blue", css: "#2f6bff" },
+        { name: "magenta", css: "#e03ad0" },
+        { name: "yellow", css: "#f2d43a" },
+        { name: "green", css: "#49c95a" },
+        { name: "cyan", css: "#35c6d8" },
+        { name: "beige", css: "#e2cfa3" },
+    ];
+
+    const $ = (id) => document.getElementById(id);
+    let template = null; // Uint8Array once loaded
+    let maxCaptures = 8;
+    const captures = []; // { fileName, capture }
+
+    function show(element, text) {
+        element.hidden = !text;
+        if (text) {
+            element.textContent = text;
+        }
+    }
+
+    function useTemplate(bytes) {
+        const table = NamPatch.findTable(bytes); // throws if it is not a template
+        template = bytes;
+        maxCaptures = table.maxCaptures;
+        $("template-problem").hidden = true;
+        render();
+    }
+
+    async function loadTemplate() {
+        try {
+            const response = await fetch(TEMPLATE_URL);
+            if (!response.ok) {
+                throw new Error("not found");
+            }
+            useTemplate(new Uint8Array(await response.arrayBuffer()));
+        } catch (error) {
+            $("template-problem").hidden = false;
+        }
+    }
+
+    function describe(entry) {
+        const c = entry.capture;
+        const parts = [];
+        if (c.name && c.name !== entry.fileName.replace(/\.nam$/i, "")) {
+            parts.push(entry.fileName);
+        }
+        if (c.modeledBy) {
+            parts.push("by " + c.modeledBy);
+        }
+        if (c.gear) {
+            parts.push(c.gear);
+        }
+        if (c.gearType && !/cab|rig/i.test(c.gearType)) {
+            parts.push("no cabinet in this capture");
+        }
+        return parts.join(" · ");
+    }
+
+    function render() {
+        const list = $("captures");
+        list.textContent = "";
+        captures.forEach((entry, index) => {
+            const color = LED_COLORS[index % LED_COLORS.length];
+            const item = document.createElement("li");
+
+            const led = document.createElement("div");
+            led.className = "led";
+            const dots = document.createElement("div");
+            dots.className = "dots";
+            for (let i = 0; i <= index; ++i) {
+                const dot = document.createElement("span");
+                dot.className = "dot";
+                dot.style.background = color.css;
+                dots.appendChild(dot);
+            }
+            led.appendChild(dots);
+            led.appendChild(document.createTextNode(color.name));
+            led.setAttribute(
+                "aria-label",
+                (index + 1) + (index === 0 ? " blink, " : " blinks, ") + color.name
+            );
+
+            const what = document.createElement("div");
+            what.className = "what";
+            const title = document.createElement("strong");
+            title.textContent = entry.capture.name || entry.fileName;
+            const detail = document.createElement("span");
+            detail.textContent = describe(entry);
+            what.appendChild(title);
+            what.appendChild(detail);
+
+            const buttons = document.createElement("div");
+            buttons.className = "row-buttons";
+            const addButton = (label, text, disabled, action) => {
+                const button = document.createElement("button");
+                button.className = "icon";
+                button.type = "button";
+                button.textContent = text;
+                button.disabled = disabled;
+                button.setAttribute("aria-label", label + " " + (entry.capture.name || entry.fileName));
+                button.addEventListener("click", action);
+                buttons.appendChild(button);
+            };
+            addButton("Move up", "↑", index === 0, () => move(index, -1));
+            addButton("Move down", "↓", index === captures.length - 1, () => move(index, 1));
+            addButton("Remove", "✕", false, () => {
+                captures.splice(index, 1);
+                show($("capture-message"), "");
+                changed();
+            });
+
+            item.appendChild(led);
+            item.appendChild(what);
+            item.appendChild(buttons);
+            list.appendChild(item);
+        });
+        $("order-note").hidden = captures.length < 2;
+        $("make").disabled = !template || captures.length === 0;
+        $("share").disabled = $("make").disabled;
+    }
+
+    function move(index, by) {
+        const [entry] = captures.splice(index, 1);
+        captures.splice(index + by, 0, entry);
+        changed();
+    }
+
+    function changed() {
+        show($("make-message"), "");
+        render();
+    }
+
+    async function addFiles(files) {
+        const problems = [];
+        for (const file of files) {
+            if (captures.length >= maxCaptures) {
+                problems.push(file.name + ": left out, because a patch holds at most " + maxCaptures + " captures.");
+                continue;
+            }
+            try {
+                captures.push({ fileName: file.name, capture: NamPatch.parseCapture(await file.text()) });
+            } catch (error) {
+                problems.push(file.name + " cannot be used: " + error.message);
+            }
+        }
+        const box = $("capture-message");
+        box.hidden = problems.length === 0;
+        box.textContent = "";
+        if (problems.length === 1) {
+            box.textContent = problems[0];
+        } else if (problems.length > 1) {
+            const ul = document.createElement("ul");
+            for (const problem of problems) {
+                const li = document.createElement("li");
+                li.textContent = problem;
+                ul.appendChild(li);
+            }
+            box.appendChild(ul);
+        }
+        changed();
+    }
+
+    function makePatch() {
+        const bytes = NamPatch.buildPatch(template, captures.map((entry) => entry.capture));
+        return new File([bytes], PATCH_NAME, { type: "application/octet-stream" });
+    }
+
+    function summary(file) {
+        const count = captures.length;
+        return PATCH_NAME + " — " + count + (count === 1 ? " capture, " : " captures, ") +
+            Math.round(file.size / 1024) + " KB";
+    }
+
+    $("make").addEventListener("click", () => {
+        const message = $("make-message");
+        try {
+            const file = makePatch();
+            const url = URL.createObjectURL(file);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = PATCH_NAME;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+            message.className = "message good";
+            show(message, "Downloaded " + summary(file) + ". Now copy it to the ENDLESS drive.");
+        } catch (error) {
+            message.className = "message bad";
+            show(message, error.message);
+        }
+    });
+
+    // On phones, the share sheet can save straight to the pedal's drive ("Save to Files").
+    function canShareFiles() {
+        try {
+            const probe = new File([new Uint8Array(1)], PATCH_NAME, { type: "application/octet-stream" });
+            return !!navigator.canShare && navigator.canShare({ files: [probe] });
+        } catch (error) {
+            return false;
+        }
+    }
+    if (canShareFiles()) {
+        $("share").hidden = false;
+        $("share").addEventListener("click", async () => {
+            const message = $("make-message");
+            try {
+                const file = makePatch();
+                await navigator.share({ files: [file] });
+                message.className = "message good";
+                show(message, "Shared " + summary(file) + ".");
+            } catch (error) {
+                if (error.name !== "AbortError") {
+                    message.className = "message bad";
+                    show(message, "Sharing did not work here. Use Download patch instead.");
+                }
+            }
+        });
+    }
+
+    $("capture-input").addEventListener("change", (event) => {
+        addFiles(Array.from(event.target.files));
+        event.target.value = "";
+    });
+    const drop = $("drop");
+    for (const type of ["dragenter", "dragover"]) {
+        drop.addEventListener(type, (event) => {
+            event.preventDefault();
+            drop.classList.add("over");
+        });
+    }
+    for (const type of ["dragleave", "drop"]) {
+        drop.addEventListener(type, (event) => {
+            event.preventDefault();
+            drop.classList.remove("over");
+        });
+    }
+    drop.addEventListener("drop", (event) => addFiles(Array.from(event.dataTransfer.files)));
+
+    $("template-input").addEventListener("change", async (event) => {
+        const file = event.target.files[0];
+        if (!file) {
+            return;
+        }
+        try {
+            useTemplate(new Uint8Array(await file.arrayBuffer()));
+        } catch (error) {
+            show($("template-message"), error.message);
+        }
+    });
+
+    render();
+    loadTemplate();
+})();
+</script>
+</body>
+</html>

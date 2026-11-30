@@ -15,7 +15,7 @@ needs about seven times the arithmetic (11,768 multiply-accumulates per sample a
 - Kernel sizes: fourteen of 6, two of 15, seven of 6. Dilations: `1 3 7 17 41 101 239` twice,
   then `1 13` for the 15-tap layers, then `1 3 7 17 41 101 239` again.
 - A `.nam` file for A2 is a `SlimmableContainer` holding two independent models, Lite (3
-  channels) and Full (8 channels). `tools/nam_to_header.py` extracts the Lite one and refuses
+  channels) and Full (8 channels). `tools/nam_to_captures.py` extracts the Lite one and refuses
   anything that is not exactly this shape.
 - Weight order in the file and the forward pass are documented in `A2Lite.h` (`loadWeights`,
   `layerBlock`) and mirrored in `test/make_reference.py`.
@@ -72,6 +72,16 @@ confirm it is that the patch sounds like an amp on the pedal.
 For anything that affects speed, build `Diagnostic.cpp` (`PATCH_SOURCE=Diagnostic.cpp
 examples/nam_a2/build.sh capture.nam`), put the variants on its right-knob zones and read the
 loads off the LED. Predictions of small gains were wrong more often than right; measure.
+
+## The capture table and the web page
+
+Captures live in a fixed table of eight slots (`Captures.h`), defined in a generated source file
+of its own so that the compiler cannot fold its contents into the code. A patch built with no
+captures is therefore a template: `docs/nam_patch.js` finds the table in the `.endl` file by its
+magic string and writes the count, loudness figures and weights into it. There is no checksum in
+the patch file to update. `test/web_test.js` checks that the page's output is byte-for-byte what
+`build.sh` produces for the same captures; keep it passing, and rebuild the template with
+`build.sh --template` whenever the patch's code changes. The table costs 60 KB in every patch.
 
 ## Not done
 

@@ -2,12 +2,14 @@
 // of the error added by half-float history.
 //
 // Run from the repository root:
-//   python3 examples/nam_a2/tools/nam_to_header.py /tmp/weights.h capture.nam
+//   python3 examples/nam_a2/tools/nam_to_captures.py /tmp/captures.cpp capture.nam
 //   python3 examples/nam_a2/test/make_reference.py capture.nam /tmp/in.f32 /tmp/ref.f32
-//   g++ -std=c++20 -O2 -include /tmp/weights.h examples/nam_a2/test/host_test.cpp -o /tmp/host_test
+//   g++ -std=c++20 -O2 -Iexamples/nam_a2 -o /tmp/host_test
+//       examples/nam_a2/test/host_test.cpp /tmp/captures.cpp    (one command, on one line)
 //   /tmp/host_test /tmp/in.f32 /tmp/ref.f32
 
 #include "../A2Lite.h"
+#include "../Captures.h"
 
 #include <cmath>
 #include <cstdio>
@@ -35,7 +37,7 @@ std::vector<float> runEngine(const std::vector<float>& in, int halfFromDilation,
 {
     static a2lite::Engine engine;
     std::vector<uint32_t> state(a2lite::stateBytes(halfFromDilation) / 4 + 1);
-    engine.loadWeights(kCaptureWeights[0]);
+    engine.loadWeights(kCaptureTable.weights[0]);
     engine.setState(state.data(), halfFromDilation);
     engine.prewarm();
     std::vector<float> out(in.size());
