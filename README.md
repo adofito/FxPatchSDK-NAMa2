@@ -4,8 +4,12 @@ Neural Amp Modeler A2 for the Polyend Endless
 This is a fork of Polyend's FxPatch SDK that adds a patch running
 [Neural Amp Modeler](https://www.neuralampmodeler.com/) (NAM) captures on the
 [Polyend Endless](https://polyend.com/endless/) pedal. It turns the Endless into an amp modeller:
-you build a patch from one or more `.nam` capture files, copy it to the pedal, and step through
+you make a patch from one or more `.nam` capture files, copy it to the pedal, and step through
 the captures with the footswitch.
+
+**The quickest way to make a patch is the online tool:
+[xavier-andrade.github.io/FxPatchSDK-NAMa2](https://xavier-andrade.github.io/FxPatchSDK-NAMa2/).**
+Choose your captures, download the patch and copy it to the pedal. Nothing needs installing.
 
 The patch runs the **A2-Lite** model of the NAM A2 architecture. One model uses about 46 % of the
 pedal's CPU. The larger A2-Full model needs about seven times the arithmetic and does not fit.
@@ -52,14 +56,16 @@ captures you make a new patch. A patch holds up to eight.
 
 ### In a browser
 
-The page in [docs/](docs/) does this without installing anything: choose your `.nam` files, put
-them in order, and download the patch. It runs entirely in the browser, on a phone or a computer,
-and your files are not uploaded anywhere. It works by filling the captures into a prebuilt patch,
-`docs/nam_a2_template.endl`.
+The online tool at
+[xavier-andrade.github.io/FxPatchSDK-NAMa2](https://xavier-andrade.github.io/FxPatchSDK-NAMa2/)
+does this without installing anything: choose your `.nam` files, put them in order, and download
+the patch. It runs entirely in the browser, on a phone or a computer, and your files are not
+uploaded anywhere.
 
-To use it, either open the published page, if this repository has GitHub Pages switched on for the
-`docs/` folder, or download the `docs/` folder and open `index.html`. Opened from a file, the page
-will ask you to point it at `nam_a2_template.endl`.
+The tool is the page in [docs/](docs/), published with GitHub Pages. It works by filling the
+captures into a prebuilt patch, `docs/nam_a2_template.endl`. To use it offline, download the
+`docs/` folder and open `index.html`; opened from a file, the page will ask you to point it at
+`nam_a2_template.endl`.
 
 ### From the command line
 
