@@ -25,7 +25,9 @@ version was not recorded. Detailed notes on the Neural Amp Modeler patch are in
 
 ## Measured on the pedal
 
-- **CPU:** Cortex-M7 at 720 MHz, 48 kHz audio, so 15,000 cycles per sample.
+- **CPU:** Cortex-M7 at 720 MHz, 48 kHz audio, so 15,000 cycles per sample. The chip is an NXP
+  i.MX RT1050 (`examples/ChipProbe.cpp`, `examples/ModelProbe.cpp`), not an STM32 and not an
+  RT1060; its clock registers confirm 720 MHz, above the 600 MHz it is rated for.
 - **Block size:** `processAudio` gets 128 samples per call.
 - **Privilege:** patches run privileged. The CPU cycle counter (DWT `CYCCNT` at `0xE0001004`) can
   be switched on and read; see `examples/CpuProbe.cpp` for the three register writes.
@@ -35,13 +37,22 @@ version was not recorded. Detailed notes on the Neural Amp Modeler patch are in
 - **Memory is slow.** The patch image, its data and the working buffer are all in external RAM at
   `0x80000000`, reached through the data cache. Reading a cache line that is not in the cache
   costs about 186 cycles, as much as roughly 100 multiplies.
+- **There is no spare on-chip RAM to be found from a patch.** The chip's on-chip RAM is 512 KB
+  in sixteen 32 KB banks that the firmware assigns (`examples/BankProbe.cpp`): eleven are ITCM
+  (352 KB at address 0, for code), four are DTCM (the 128 KB at `0x20000000`) and one is OCRAM
+  (32 KB at `0x20200000`, holding 18 KB of the firmware's data). None is unassigned. How much
+  of the ITCM the firmware's code fills is not known. The OCRAM is fast, a cache line arrives in 12 cycles
+  against 176 from external RAM (`examples/RamProbe.cpp`), but the 480 KB of addresses after
+  that one bank, which read as zero without faulting (`examples/RamMapProbe.cpp`), have no
+  memory behind them on this chip. Nothing has been written there.
 - **Caches**, as the processor reports them (`examples/CacheProbe.cpp`): the data cache is 32 KB
   with 32-byte lines and 4 ways, so 1,024 lines in 256 sets; the instruction cache is 32 KB with
   32-byte lines and 2 ways. Both are switched on. The core is a Cortex-M7 revision r1p1.
 - **Prefetch works.** A `__builtin_prefetch` (PLD) issued a few hundred cycles ahead hides about
   90 % of a miss.
 - **The stack is fast, and of unknown size.** `processAudio` runs inside an interrupt handler, on
-  the main stack, which starts at the top of a 128 KB block of on-chip RAM at `0x20000000`; about
+  the main stack, which starts at the top of a 128 KB block of on-chip RAM at `0x20000000` (the
+  chip's DTCM, tightly coupled data memory); about
   1.6 KB is already in use above the call (`examples/StackProbe.cpp`). The firmware does not fill
   its stack with a pattern and nothing below it is protected, so the stack has no detectable
   end: all 126 KB below the stack pointer hold data, with no run of zeros longer than 4.6 KB.
@@ -115,4 +126,8 @@ There is no debug output. What worked: measure in the patch, and read the result
 as counted flashes (for example a marker flash, then one flash per ten, then one per unit), with
 a knob divided into zones, or the footswitch, to choose which measurement is shown.
 `examples/CpuProbe.cpp`, `examples/MicroBench.cpp`, `examples/CacheProbe.cpp`,
-`examples/StackProbe.cpp` and `examples/nam_a2/Diagnostic.cpp` do this. Coarse colour bands were too ambiguous to be useful.
+`examples/StackProbe.cpp`, `examples/ChipProbe.cpp`, `examples/ModelProbe.cpp`, `examples/BankProbe.cpp`, `examples/RamProbe.cpp`,
+`examples/RamMapProbe.cpp` and `examples/nam_a2/Diagnostic.cpp` do this. Coarse colour bands were too ambiguous to be useful.
+Keep a probe to ten values at most: counting which value is showing becomes confusing beyond
+that. Say which colours to expect for a multi-digit value, because a digit is easily dropped
+(60 was first reported as 6, and 480 as 48).
