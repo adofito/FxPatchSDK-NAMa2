@@ -5,16 +5,22 @@
 // one blue flash per ten, one yellow flash per unit. Dim white is the gap between flashes, and
 // steady dim white means the measurement is still being taken.
 //
-//   1. The patch's settings: real dilations, prefetching two layers ahead.
+//   1. Real dilations, prefetching two layers ahead: the engine as a patch runs it.
 //   2. Real dilations, no prefetching. The difference from 1 is what prefetching saves.
-//   3. Every dilation set to 1, no prefetching: arithmetic alone, since the history that is read
-//      then stays in the cache. The sound is meaningless.
-//   4. Every dilation set to 1, prefetching on: arithmetic plus the overhead of prefetching.
-//      The sound is meaningless.
+//   3. Every dilation set to 1, no prefetching: the history that is read then stays in the cache,
+//      but every layer still writes through the whole of its ring. So this is arithmetic plus
+//      the cost of writing history. The sound is meaningless.
+//   4. Every dilation set to 1, prefetching on. The sound is meaningless.
 //
-// All four read out the CPU load in %. History is stored as half floats. The difference between
-// 1 and 3 is what memory still costs. To compare something else, change kSetups; the block limit
-// compares block sizes (build with -DA2LITE_MAX_BLOCK=132 for limits above 48).
+// All four read out the CPU load in %. kStorage below chooses which layers store history as half
+// floats: 1 for all of them, a2lite::kNoHalf for none. The difference between 1 and 3 is what
+// reading old history costs. To compare something else, change kSetups; the block limit compares
+// block sizes (build with -DA2LITE_MAX_BLOCK=132 for limits above 48), and stackWeights
+// reads the weights from a copy made on the stack every call (7.5 KB more stack).
+//
+// Measured: half floats everywhere 40, 46, 35, 35; floats everywhere 60, 68, 42, 36, with one
+// cache line prefetched per tap. With two lines per tap for float history, as now: floats 59,
+// and 57 with the weights on the stack; half floats 40 either way.
 //
 // Left knob: input gain, -20 dB to +20 dB. Middle knob: output level, -30 dB to +10 dB.
 // Footswitch: bypass on/off; also clears a safety trip (solid red LED).
@@ -38,16 +44,19 @@ constexpr int kSettleSamples = a2lite::kPrewarmSamples + 1024;
 
 struct EngineSetup
 {
+    int halfFromDilation; // layers with at least this dilation store history as half floats
     int prefetchLead;
     int dilationOverride; // 0 for the model's own dilations
     int blockLimit;       // samples per pass through the layers
+    bool stackWeights;    // copy the weights onto the stack every call and read them from there
 };
+constexpr int kStorage = 1;
 constexpr int kEngineModes = 4;
 constexpr EngineSetup kSetups[kEngineModes] = {
-    { 2, 0, a2lite::kMaxBlock },
-    { 0, 0, a2lite::kMaxBlock },
-    { 0, 1, a2lite::kMaxBlock },
-    { 2, 1, a2lite::kMaxBlock },
+    { kStorage, 2, 0, a2lite::kMaxBlock, false },
+    { kStorage, 0, 0, a2lite::kMaxBlock, false },
+    { kStorage, 0, 1, a2lite::kMaxBlock, false },
+    { kStorage, 2, 1, a2lite::kMaxBlock, false },
 };
 
 inline uint32_t readFpscr()
@@ -118,7 +127,14 @@ class PatchImpl : public Patch
 
         if (stateMemory != nullptr && !tripped && !bypassed && mode < kEngineModes)
         {
-            runEngine(audioBufferLeft, audioBufferRight, samples);
+            if (kSetups[mode].stackWeights)
+            {
+                runEngineStackWeights(audioBufferLeft, audioBufferRight, samples);
+            }
+            else
+            {
+                runEngine(audioBufferLeft, audioBufferRight, samples);
+            }
         }
         time += static_cast<uint32_t>(samples);
 
@@ -221,14 +237,29 @@ class PatchImpl : public Patch
             return;
         }
         const EngineSetup& setup = kSetups[activeMode];
-        engine.setState(stateMemory, 1);
+        engine.setState(stateMemory, setup.halfFromDilation);
         engine.setPrefetch(setup.prefetchLead);
         engine.setDilationOverride(setup.dilationOverride);
         engine.setBlockLimit(setup.blockLimit);
         settle = kSettleSamples;
     }
 
-    void runEngine(std::span<float> left, std::span<float> right, int samples)
+    // The same, with the layers' weights copied onto the stack (7.5 KB) and read from there.
+    [[gnu::noinline]] void runEngineStackWeights(std::span<float> left, std::span<float> right,
+                                                 int samples)
+    {
+        float copy[a2lite::Engine::kLayerWeightCount];
+        const float* source = engine.layerWeightData();
+        for (int i = 0; i < a2lite::Engine::kLayerWeightCount; ++i)
+        {
+            copy[i] = source[i];
+        }
+        engine.setWeightSource(copy);
+        runEngine(left, right, samples);
+        engine.setWeightSource(nullptr);
+    }
+
+    [[gnu::noinline]] void runEngine(std::span<float> left, std::span<float> right, int samples)
     {
         float mono[a2lite::kMaxBlock];
         int done = 0;

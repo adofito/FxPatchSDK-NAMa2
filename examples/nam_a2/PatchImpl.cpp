@@ -38,9 +38,16 @@
 
 namespace
 {
-// History as half floats everywhere and prefetching two layers ahead: the fastest combination
-// measured on the pedal (see Diagnostic.cpp).
-constexpr int kHalfFromDilation = 1;
+// Which layers store their history as half floats: those with at least this dilation. The
+// default is none (a2lite::kNoHalf): float history everywhere, which loses no precision and
+// measured 59 % CPU on the pedal. Half floats save CPU at the price of a small rounding error:
+// 239 gives about 55 %, 101 gives 49 %, 41 gives 45 %, and 1 (half floats everywhere) 40 %.
+// Set NAM_HALF_FROM_DILATION when building to choose.
+#if !defined(NAM_HALF_FROM_DILATION)
+#define NAM_HALF_FROM_DILATION a2lite::kNoHalf
+#endif
+constexpr int kHalfFromDilation = NAM_HALF_FROM_DILATION;
+// Prefetching two layers ahead is the best setting measured (see Diagnostic.cpp).
 constexpr int kPrefetchLead = 2;
 
 // LED colour of each capture; captures beyond the list reuse the colours from the start.

@@ -11,7 +11,7 @@ the captures with the footswitch.
 [xavier-andrade.github.io/FxPatchSDK-NAMa2](https://xavier-andrade.github.io/FxPatchSDK-NAMa2/).**
 Choose your captures, download the patch and copy it to the pedal. Nothing needs installing.
 
-The patch runs the **A2-Lite** model of the NAM A2 architecture. One model uses about 40 % of the
+The patch runs the **A2-Lite** model of the NAM A2 architecture. One model uses about 60 % of the
 pedal's CPU. The larger A2-Full model needs about seven times the arithmetic and does not fit.
 
 This is an unofficial project and is not affiliated with Polyend, TONE3000 or the NAM authors.
@@ -119,14 +119,15 @@ in it allows redistribution, and give credit where the licence asks for it.
 
 The engine is in [examples/nam_a2/A2Lite.h](examples/nam_a2/A2Lite.h). It was written for this
 pedal, whose difficulty is slow memory rather than slow arithmetic: the model's history does not
-fit in the processor's data cache. The engine therefore stores that history as 16-bit half floats
-and prefetches what the next layers will need, and its inner loop works on six samples at a time.
+fit in the processor's data cache. The engine therefore prefetches what the next layers will
+need, and its inner loop works on six samples at a time.
 The measurements behind these choices, and what was tried and did not help, are in
 [examples/nam_a2/NOTES.md](examples/nam_a2/NOTES.md).
 
-Half-float history costs a little accuracy: an error of -78 dB or lower against a
-double-precision reference on the captures tried, which is far below a capture's own modelling
-error.
+The history is kept in full precision. As a build option (`NAM_HALF_FROM_DILATION`, see
+[examples/nam_a2/PatchImpl.cpp](examples/nam_a2/PatchImpl.cpp)) it can be stored as 16-bit half
+floats instead, which lowers the CPU load to about 40 % and adds an error of -78 dB or lower
+against a double-precision reference on the captures tried.
 
 Other files in `examples/nam_a2/`:
 

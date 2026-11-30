@@ -314,8 +314,8 @@ class Engine
 
     // Prefetching: `leadLayers` is how many layers ahead of the one being computed may be
     // prefetched; 0 switches prefetching off. Measured on the pedal: two layers ahead is best,
-    // further ahead gains nothing, and requesting more or fewer than one cache line per tap is
-    // slower.
+    // further ahead gains nothing. How many cache lines are requested per tap is fixed in
+    // layerBlock: one for half-float history, two for float history.
     void setPrefetch(int leadLayers) { prefetchLead = leadLayers; }
 
     // For timing measurements only: takes at most this many samples through the layers at a
@@ -329,6 +329,12 @@ class Engine
     // For timing measurements only: a positive value replaces every layer's dilation, which keeps
     // the history that is read inside the data cache. The output is then meaningless.
     void setDilationOverride(int dilation) { dilationOverride = dilation; }
+
+    // For timing measurements only: reads the layers' weights from a copy somewhere else (for
+    // example on the stack) when not null.
+    void setWeightSource(const float* copy) { weightSource = copy; }
+    const float* layerWeightData() const { return layerWeights; }
+    static constexpr int kLayerWeightCount = kWeightCount;
 
     // Processes `count` mono samples; `out` may be the same buffer as `in`.
     void process(const float* in, float* out, int count)
@@ -400,7 +406,8 @@ class Engine
             }
         }
 
-        void tick()
+        // `lines` is how many cache lines to request: a constant at each call.
+        [[gnu::always_inline]] void tick(int lines)
         {
             if (next >= end)
             {
@@ -408,6 +415,11 @@ class Engine
                 return;
             }
             __builtin_prefetch(next);
+            if (lines == 2)
+            {
+                __builtin_prefetch(next + kLineBytes);
+                next += kLineBytes;
+            }
             next += kLineBytes;
         }
 
@@ -577,6 +589,10 @@ class Engine
                                              float* __restrict head, int n, bool last,
                                              Prefetcher& prefetcher)
     {
+        // Cache lines requested per tap. Float history moves twice the bytes of half floats, and
+        // two lines per tap measured two points better for it on the pedal; for half floats two
+        // lines measured slower.
+        constexpr int kPrefetchLines = sizeof(T) == sizeof(float) ? 2 : 1;
         const T* tap[K];
         for (int k = 0; k < K; ++k)
         {
@@ -657,7 +673,7 @@ class Engine
 #if A2LITE_PAIRED_HALVES
 #define A2LITE_RING_TAP(k, odd)                                                                   \
     {                                                                                             \
-        prefetcher.tick();                                                                        \
+        prefetcher.tick(kPrefetchLines);                                                                        \
         const T* __restrict xk = tap[k] + f * 3;                                                  \
         if constexpr (sizeof(T) == sizeof(Half))                                                  \
         {                                                                                         \
@@ -680,7 +696,7 @@ class Engine
 #else
 #define A2LITE_RING_TAP(k, odd)                                                                   \
     {                                                                                             \
-        prefetcher.tick();                                                                        \
+        prefetcher.tick(kPrefetchLines);                                                                        \
         const T* __restrict xk = tap[k] + f * 3;                                                  \
         A2LITE_TAP(xk)                                                                            \
     }
@@ -705,7 +721,7 @@ class Engine
                 // reads them there: two points of CPU less on the pedal than reading them back,
                 // and no rounding of that tap. The residual below only overwrites this tile's
                 // part of `h` once its convolution is done.
-                prefetcher.tick();
+                prefetcher.tick(kPrefetchLines);
                 const float* __restrict xk = h + f * 3;
                 A2LITE_TAP(xk)
             }
@@ -865,6 +881,7 @@ class Engine
         float h[kMaxBlock * kChannels];
         // The head needs the previous kHeadTaps - 1 columns in front of this block's.
         float* head = headHistory + (kHeadTaps - 1) * kChannels;
+        const float* weightBase = weightSource != nullptr ? weightSource : layerWeights;
 
         for (int f = 0; f < n; ++f)
         {
@@ -907,7 +924,7 @@ class Engine
                                (count < available ? count : available) * columnBytes);
             };
 
-            prefetcher.add(i, layerWeights + layerOffset[i],
+            prefetcher.add(i, weightBase + layerOffset[i],
                            layerWeightCount(K) * static_cast<int>(sizeof(float)));
             // The columns this block writes.
             addColumns(0, n);
@@ -929,7 +946,7 @@ class Engine
 
         for (int i = 0; i < kLayers; ++i)
         {
-            const float* w = layerWeights + layerOffset[i];
+            const float* w = weightBase + layerOffset[i];
             Ring& ring = rings[i];
             const bool last = i == kLayers - 1;
             const int dilation = dilationOverride > 0 ? dilationOverride : kDilation[i];
@@ -987,6 +1004,7 @@ class Engine
     Ring rings[kLayers] = {};
     int dilationOverride = 0;
     int blockLimit = kMaxBlock;
+    const float* weightSource = nullptr;
     int prefetchLead = 1;
     uint8_t* stateBegin = nullptr;
     uint8_t* stateEnd = nullptr;

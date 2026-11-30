@@ -5,7 +5,8 @@ Background for anyone changing `A2Lite.h` or the patch. The CPU figures were rea
 
 ## Result
 
-One A2-Lite model runs in mono at about 40 % CPU and sounds right. A2-Full is not feasible: it
+One A2-Lite model runs in mono and sounds right: at 59 % CPU with float history, which is the
+patch's default, or at 40 % with half-float history. A2-Full is not feasible: it
 needs about seven times the arithmetic (11,768 multiply-accumulates per sample against 1,728).
 
 ## The architecture, as implemented
@@ -70,23 +71,49 @@ requests themselves cost nothing measurable. `Diagnostic.cpp` is set up to repea
   function call (which made the compiler shuffle accumulators round it on every tap; it is now
   inlined). After a change to the kernel, disassemble it and look at the runs of `vfma`.
 - **Prefetching** covers everything the next two layers will touch, one cache line per tap
-  computed. An earlier version that only fetched old history for the long-dilation layers gained
+  computed in a half-float layer and two per tap in a float layer. An earlier version that only fetched old history for the long-dilation layers gained
   one or two points; the knock-on evictions are what matter.
 
-## Why not float history
+## Half floats or floats: the price of exactness
 
-Float history needs no conversion on loading, which once made its arithmetic much cheaper: a
-group of 18 multiply-accumulates costs about 29 cycles with float history, against 43 for half
-floats loaded through a core register. With half floats loaded a word at a time the figure is
-about 32 (inferred from the five points that change gained), so float now saves about three
-cycles a group, roughly one point of CPU over the whole model.
+Which layers store their history as half floats is a build option of the patch
+(`NAM_HALF_FROM_DILATION`): layers with at least that dilation use half floats, the rest floats.
+Measured on the pedal, with the error each adds against a double-precision reference on one
+capture:
 
-Its cost is memory, which is twice the size and which this pedal reads slowly. With prefetching
-on: float for every layer tripped the 85 % limit; float below dilation 101 measured 65 % when half
-everywhere was 54 %; float below dilation 41 measured 47 % against 46 %, at a time when it was
-still saving about four points of arithmetic there. Float history has not been measured since
-the word-at-a-time change, but on these figures it would now be about four points worse on the
-short-dilation layers alone.
+| Half floats for | CPU load | Error added |
+|---|---|---|
+| Every layer | 40 % | -85 dB |
+| Dilation 41 and up (9 layers) | 45 % | -89 dB |
+| Dilation 101 and up (6 layers) | 49 % | -90 dB |
+| Dilation 239 only (3 layers) | 55 % | -95 dB |
+| No layer: floats everywhere (the default) | 60 % | none |
+
+Float history works; it costs 20 points, and the cost is set by the pedal's memory. Splitting the
+60 % the same way as the 40 %: real dilations with and without prefetching measure 60 % and 68 %,
+dilations of 1 (arithmetic and writing only) without and with prefetching 42 % and 36 %. So
+writing float history costs nothing once prefetched, and reading old history costs 24 points, of
+which prefetching hides 2. How the reads are requested matters little: with 1, 2, 3 and 4
+cache lines prefetched per tap the load was 61 %, 59 %, 64 % and 67 %, and with the prefetcher
+allowed 2, 4, 8 layers ahead or any distance it was 61 %, 60 %, 60 % and 60 %. Two lines per tap
+is a real gain, though a small one: it measured better again in a second build, and with the
+count fixed at compile time (two for float layers, one for half-float layers) floats everywhere
+run at 59 % and half floats everywhere still at 40 %. The table above was measured before that
+change, at one line per tap; its mixed rows have not been measured again. In those builds the
+count was chosen at run time, and the one-line setting issued a second request for the same
+line: that redundant request alone cost about 3 points (63 % against 60 %). The memory delivers
+a line every 186 cycles and the long-dilation layers need more lines than fit in the time their
+arithmetic takes; with half floats the same lines take half as long, which is why prefetching
+hides half of that cost there (11 points down to 5).
+
+Each value of a long-dilation layer's history is read five times, at five different moments, and
+has left the cache by each. Rearranging the convolution to read each value once (a transposed
+form, or a cascade of delay lines) turns five reads into five reads with write-back, which is
+more traffic. So the bytes can only be cut by storing fewer of them.
+
+Arithmetic slightly favours floats, which need no conversion: a group of 18 multiply-accumulates
+costs about 29 cycles with float history against 32 or 33 with half floats loaded a word at a
+time (43 when they went through a core register).
 
 ## Tried and not worth repeating
 
@@ -115,6 +142,22 @@ short-dilation layers alone.
   call; what memory still costs is in the history. (The option was removed again.) That run used
   11 KB of stack without visible harm, but the stack has no detectable end (see `CLAUDE.md`), so
   it is not evidence that so much is safe.
+  With float history the weights do get pushed out of the cache, because one pass through the
+  layers then touches about 52 KB against about 30 KB with half floats. The same experiment with
+  floats everywhere measured 59 % against 60 % with prefetching and 65 % against 68 % without,
+  and in two later builds, with two lines prefetched per tap, 57 % against 59 % both times. So
+  for float history the stack copy is worth about 2 points, at the price of 7.5 KB of a stack of
+  unknown size. `Diagnostic.cpp` can still measure it (`stackWeights`); the patch does not do
+  it.
+- Rearranging the history for cache locality: not tried, because it cannot reduce the traffic.
+  Each tap is already a sequential stream that uses every byte of every line it fetches. Storing
+  columns one dilation apart next to each other moves the same bytes. A stored value is read
+  five times, a dilation apart, with more than the cache's worth of other data in between; the
+  form that reads it once needs five running sums written back, which is more. Counted from the
+  layout, a block of 48 fetches about 30 lines a sample with floats and 10 to 15 with half
+  floats. Blocks of 18 to 24 would make a float pass fit in the cache, but then the dilation-41
+  taps become cold streams of their own, for about 26 lines a sample plus the overhead of short
+  blocks.
 - Changing the tile size to suit the cache line: not tried, because it cannot help. A stream
   advances 6 bytes a sample whatever the tile size, so it needs the same lines either way, and a
   tile of 8 needs 35 FPU registers.
