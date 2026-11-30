@@ -18,8 +18,10 @@ version was not recorded. Detailed notes on the Neural Amp Modeler patch are in
   pedal takes the file and clears the drive, so an empty drive is normal. Find the mount point
   with `findmnt -rn -S LABEL=ENDLESS -o TARGET`; mount with
   `udisksctl mount -b /dev/disk/by-label/ENDLESS` if needed.
-- Nothing can be run or timed on the desktop. Check logic on the desktop where possible (see
-  `examples/nam_a2/test/`), then have the user load the patch and report what they see and hear.
+- Nothing can be timed on the desktop. Check logic on the desktop where possible (see
+  `examples/nam_a2/test/`), and check ARM-only code in QEMU, which emulates a Cortex-M7 but not
+  its timing (see `examples/nam_a2/test/qemu/`). Then have the user load the patch and report
+  what they see and hear.
 
 ## Measured on the pedal
 
@@ -37,10 +39,52 @@ version was not recorded. Detailed notes on the Neural Amp Modeler patch are in
   90 % of a miss.
 - **The stack is fast.** It is in on-chip RAM (address `0x200xxxxx`). About 3 KB of stack use in
   the audio call works; the limit is unknown.
-- **Floating point:** a multiply-accumulate that depends on the previous one takes about 9 cycles;
-  independent ones overlap. A load placed after a multiply-accumulate stalls behind it, so group
-  loads ahead of the arithmetic. Half floats (`__fp16`) convert in hardware. Set flush-to-zero in
-  FPSCR during the audio call. A 64-bit `vldr d` load assembles and runs with the SDK's flags.
+- **Floating point:** set flush-to-zero in FPSCR during the audio call. Half floats (`__fp16`)
+  convert in hardware. A 64-bit `vldr d` load assembles and runs with the SDK's flags.
+- **Check the compiled code.** The compiler readily undoes a careful ordering: it hoists loads
+  into the arithmetic, and spills or shuffles registers around any function call in a loop. Read
+  the disassembly of an inner loop after changing it.
+
+## Instruction timing, measured on the pedal
+
+Measured with `examples/MicroBench.cpp`, which times a sequence in a loop at two lengths and
+divides the difference, so loop overhead cancels; the shortest time over a second is used. All
+data was zero and in the cache. Registers: 18 accumulators, 6 values, 3 weights.
+
+| Sequence | Cycles |
+|---|---|
+| 18 `vfma`, each into a different register | 1.0 per `vfma` |
+| 9 `vldr` (6 values, 3 weights), then 18 `vfma` | 1.6 per `vfma` |
+| The same 9 `vldr`, each placed after a `vfma` that does not use it | 2.5 per `vfma` |
+| 6 x (`ldrh`, `vmov s,r`, `vcvtb`), 3 `vldr`, then 18 `vfma` | 2.4 per `vfma` |
+| The same loads, moves and conversions spread between the 18 `vfma` | 3.3 per `vfma` |
+| `vfma` followed by an unrelated `vmov s,r` | 4.0 per pair |
+| `ldrh`, `vmov s,r`, `vcvtb` (a half float through a core register) | 4.0 per value |
+| `vldr` of a 32-bit word, then `vcvtb` and `vcvtt` of its two halves | 1.0 per value |
+
+Measured earlier with other probes:
+
+| What | Cycles |
+|---|---|
+| Reading a cache line that is not in the cache | 186 |
+| The same, followed by about 48 dependent `vfma` | 626 |
+| The same, with the line prefetched (PLD) four iterations ahead | 458 |
+| One step of a chain of `vfma`, each using the previous result as a multiplicand | about 9 |
+
+What follows from these:
+
+- Independent multiply-accumulates run one per cycle; the FPU does one arithmetic operation per
+  cycle, never two.
+- A load placed among multiply-accumulates stalls. Keep each group of loads together, ahead of
+  the arithmetic that uses it. Interleaving was slower in every arrangement tried.
+- A move from a core register to an FPU register (`vmov s,r`) costs about three cycles. Keep it
+  out of inner loops. In particular, load half floats as 32-bit words straight into an FPU
+  register and convert there: one cycle per value against four. A `vldr` needs a word-aligned
+  address, or the processor faults.
+- A prefetch hides about 90 % of a cache miss when there is arithmetic to do meanwhile.
+- https://www.quinapalus.com/cm7cycles.html has measured rules for the Cortex-M7 (taken on an
+  STM32H730). Its rule that a load can issue alongside floating-point arithmetic did not hold
+  for `vfma` here; its other figures were not re-measured.
 
 ## Behaviour of the controls
 
@@ -58,5 +102,5 @@ version was not recorded. Detailed notes on the Neural Amp Modeler patch are in
 
 There is no debug output. What worked: measure in the patch, and read the result out on the LED
 as counted flashes (for example a marker flash, then one flash per ten, then one per unit), with
-a knob divided into zones to choose which measurement is shown. `examples/CpuProbe.cpp` and
-`examples/nam_a2/Diagnostic.cpp` do this. Coarse colour bands were too ambiguous to be useful.
+a knob divided into zones to choose which measurement is shown. `examples/CpuProbe.cpp`,
+`examples/MicroBench.cpp` and `examples/nam_a2/Diagnostic.cpp` do this. Coarse colour bands were too ambiguous to be useful.

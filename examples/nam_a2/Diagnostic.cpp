@@ -5,14 +5,14 @@
 // one blue flash per ten, one yellow flash per unit. Dim white is the gap between flashes, and
 // steady dim white means the measurement is still being taken.
 //
-//   1. Each layer's newest tap read back from the ring (the original behaviour).
-//   2. Each layer's newest tap read from the block's input, in full precision.
+//   1. No prefetching.
+//   2. Prefetching two layers ahead (the setting the patch uses).
 //   3. The same as 1 again.
 //   4. The same as 2 again.
 //
 // All four read out the CPU load in %, and the amp model is audible in all of them. History is
-// stored as half floats and prefetched two layers ahead. Measurements 3 and 4 repeat 1 and 2 so
-// that a difference can be told from run-to-run variation.
+// stored as half floats. Measurements 3 and 4 repeat 1 and 2 so that a difference can be told
+// from run-to-run variation. To compare something else, change kSetups.
 //
 // Left knob: input gain, -20 dB to +20 dB. Middle knob: output level, -30 dB to +10 dB.
 // Footswitch: bypass on/off; also clears a safety trip (solid red LED).
@@ -36,10 +36,10 @@ constexpr int kSettleSamples = a2lite::kPrewarmSamples + 1024;
 
 struct EngineSetup
 {
-    bool newestFromInput;
+    int prefetchLead;
 };
 constexpr int kEngineModes = 4;
-constexpr EngineSetup kSetups[kEngineModes] = { { false }, { true }, { false }, { true } };
+constexpr EngineSetup kSetups[kEngineModes] = { { 0 }, { 2 }, { 0 }, { 2 } };
 
 inline uint32_t readFpscr()
 {
@@ -213,8 +213,7 @@ class PatchImpl : public Patch
         }
         const EngineSetup& setup = kSetups[activeMode];
         engine.setState(stateMemory, 1);
-        engine.setPrefetch(2);
-        engine.setNewestTapFromInput(setup.newestFromInput);
+        engine.setPrefetch(setup.prefetchLead);
         settle = kSettleSamples;
     }
 

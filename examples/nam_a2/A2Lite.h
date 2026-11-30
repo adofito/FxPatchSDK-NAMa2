@@ -84,11 +84,29 @@ constexpr int lookback(int layer)
 }
 
 // Live columns in a layer's history ring. Enough that writing a block never overwrites a column
-// the same block still has to read.
+// the same block still has to read, and an even number: a column of half floats is six bytes, so
+// columns alternate between starting on a word and starting in the middle of one, and wrapping
+// round an even ring keeps that alternation intact.
 constexpr int ringColumns(int layer)
 {
-    return lookback(layer) + kMaxBlock;
+    const int columns = lookback(layer) + kMaxBlock;
+    return columns + (columns & 1);
 }
+
+// The word-at-a-time reads rely on consecutive taps being an odd number of columns apart.
+constexpr bool dilationsAreOdd()
+{
+    for (int i = 0; i < kLayers; ++i)
+    {
+        if (kDilation[i] % 2 == 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(dilationsAreOdd());
+static_assert(kMaxBlock % 2 == 0 && kTile % 2 == 0);
 
 // Bytes used by a layer's ring: the live columns plus a mirror of the first kMaxBlock columns
 // after the end, so that a block can always be read without wrapping.
@@ -96,7 +114,9 @@ constexpr size_t ringBytes(int layer, bool half)
 {
     const size_t valueSize = half ? sizeof(Half) : sizeof(float);
     const size_t bytes = static_cast<size_t>(ringColumns(layer) + kMaxBlock) * kChannels * valueSize;
-    return (bytes + 3u) & ~size_t(3);
+    // Rounded up to whole words, plus one more: half floats are read a word at a time, and a read
+    // that starts in the middle of a word runs two bytes past the last column.
+    return ((bytes + 3u) & ~size_t(3)) + 4u;
 }
 
 // Bytes of history memory needed for a given half-float threshold.
@@ -109,6 +129,62 @@ constexpr size_t stateBytes(int halfFromDilation)
     }
     return bytes;
 }
+
+// Whether half floats go to and from memory two at a time, as one 32-bit word in an FP register
+// that is then converted in place. On the Cortex-M7 the obvious way, a 16-bit load into a core
+// register and a move to the FPU, costs four cycles per value, because the move alone takes about
+// three; the word-at-a-time way costs one (measured with examples/MicroBench.cpp). Define as 0
+// to get the plain code on ARM too, which the emulator test does to compare the two.
+#if !defined(A2LITE_PAIRED_HALVES)
+#if defined(__arm__)
+#define A2LITE_PAIRED_HALVES 1
+#else
+#define A2LITE_PAIRED_HALVES 0
+#endif
+#endif
+
+#if A2LITE_PAIRED_HALVES
+namespace detail
+{
+// A float-sized object that may overlay memory of another type.
+using Word = float __attribute__((may_alias));
+
+// The low or the high half of the word at `address`, as a float. `address` must be a multiple of
+// four. The load and the conversion are one piece of assembly so that the compiler cannot keep
+// the loaded word for a later use: the kernels have no register to spare for that, and would
+// spill accumulators to the stack.
+[[gnu::always_inline]] inline float lowHalfAt(const uint8_t* address)
+{
+    float value;
+    __asm__("vldr %0, %1\n\tvcvtb.f32.f16 %0, %0"
+            : "=t"(value)
+            : "Uv"(*reinterpret_cast<const Word*>(address)));
+    return value;
+}
+
+[[gnu::always_inline]] inline float highHalfAt(const uint8_t* address)
+{
+    float value;
+    __asm__("vldr %0, %1\n\tvcvtt.f32.f16 %0, %0"
+            : "=t"(value)
+            : "Uv"(*reinterpret_cast<const Word*>(address)));
+    return value;
+}
+
+#if defined(A2LITE_CHECK_ALIGNMENT)
+// Test builds count the word reads that would not have been aligned.
+inline int misalignedReads = 0;
+#endif
+
+// Stores two values as the two halves of one word. `address` must be a multiple of four.
+[[gnu::always_inline]] inline void storeHalfPair(uint8_t* address, float low, float high)
+{
+    float word;
+    __asm__("vcvtb.f16.f32 %0, %1\n\tvcvtt.f16.f32 %0, %2" : "=&t"(word) : "t"(low), "t"(high));
+    *reinterpret_cast<Word*>(address) = word;
+}
+} // namespace detail
+#endif
 
 // Use as `halfFromDilation` to keep every layer in floats.
 constexpr int kNoHalf = 1000;
@@ -233,11 +309,6 @@ class Engine
     // slower.
     void setPrefetch(int leadLayers) { prefetchLead = leadLayers; }
 
-    // Whether each layer's newest tap reads the block's input directly, in full precision,
-    // instead of reading it back from the ring. On by default: measured on the pedal it saves two
-    // points of CPU (47 % to 45 %), and it removes the rounding of that tap.
-    void setNewestTapFromInput(bool enabled) { newestFromInput = enabled; }
-
     // For timing measurements only: a positive value replaces every layer's dilation, which keeps
     // the history that is read inside the data cache. The output is then meaningless.
     void setDilationOverride(int dilation) { dilationOverride = dilation; }
@@ -324,8 +395,10 @@ class Engine
         }
 
       private:
-        // Moves to the next range, or waits if that would be too far ahead.
-        [[gnu::noinline]] void advance()
+        // Moves to the next range, or waits if that would be too far ahead. Inlined although it
+        // rarely runs: a call inside the kernels would clobber the caller-saved FP registers, and
+        // the compiler would then shuffle and spill the accumulators around it on every tap.
+        [[gnu::always_inline]] void advance()
         {
             if (lead == 0 || layer >= kLayers)
             {
@@ -339,7 +412,7 @@ class Engine
         }
 
         // Points the cursor at ranges[layer][range], skipping layers that have none.
-        void load()
+        [[gnu::always_inline]] void load()
         {
             next = nullptr;
             end = nullptr;
@@ -359,10 +432,53 @@ class Engine
         }
     };
 
+#if A2LITE_PAIRED_HALVES
+    // Converts `count` floats to consecutive halves, two at a time where the address allows.
+    static void storeHalves(Half* destination, const float* source, int count)
+    {
+        int i = 0;
+        if (count > 0 && (reinterpret_cast<uintptr_t>(destination) & 2u) != 0)
+        {
+            destination[0] = static_cast<Half>(source[0]);
+            i = 1;
+        }
+        uint8_t* bytes = reinterpret_cast<uint8_t*>(destination + i);
+        for (; i + 2 <= count; i += 2, bytes += 4)
+        {
+            detail::storeHalfPair(bytes, source[i], source[i + 1]);
+        }
+        if (i < count)
+        {
+            destination[i] = static_cast<Half>(source[i]);
+        }
+    }
+#endif
+
     // Appends a block of layer inputs to a ring, keeping the mirror up to date.
     template <typename T>
     static void pushBlock(T* ring, int position, int columns, const float* h, int n)
     {
+#if A2LITE_PAIRED_HALVES
+        if constexpr (sizeof(T) == sizeof(Half))
+        {
+            // The columns up to the end of the ring, then the ones that wrap round to its start.
+            // Whatever lands in the first kMaxBlock columns is written to the mirror as well.
+            const int first = n < columns - position ? n : columns - position;
+            storeHalves(ring + position * 3, h, first * 3);
+            if (position < kMaxBlock)
+            {
+                const int mirrored = first < kMaxBlock - position ? first : kMaxBlock - position;
+                storeHalves(ring + (position + columns) * 3, h, mirrored * 3);
+            }
+            const int rest = n - first;
+            if (rest > 0)
+            {
+                storeHalves(ring, h + first * 3, rest * 3);
+                storeHalves(ring + columns * 3, h + first * 3, rest * 3);
+            }
+            return;
+        }
+#endif
         for (int f = 0; f < n; ++f)
         {
             int c = position + f;
@@ -397,6 +513,15 @@ class Engine
 #define A2LITE_PIN9(a, b, c, d, e, f, g, h, i) ((void)0)
 #endif
 
+// Stops the compiler moving loads across this point. Placed at the start of each group, it keeps
+// a group's loads from being hoisted into the previous group's multiply-accumulates, where each
+// would stall (a load behind a multiply-accumulate costs about three cycles).
+#if defined(__arm__)
+#define A2LITE_LOADS_AFTER_HERE __asm__ volatile("" : : : "memory")
+#else
+#define A2LITE_LOADS_AFTER_HERE ((void)0)
+#endif
+
 // acc[frame][out] += weight[out] * value[frame], for six frames and three outputs.
 #define A2LITE_MAC18(acc, w0, w1, w2, x0, x1, x2, x3, x4, x5)                                     \
     acc##00 = __builtin_fmaf(w0, x0, acc##00);                                                    \
@@ -427,7 +552,8 @@ class Engine
     // `position`. `h` is the layer input on entry and the next layer's input on exit; `head`
     // accumulates the activations of every layer. Weights: conv [tap][in][out], conv bias,
     // mixin, 1x1 [in][out], 1x1 bias.
-    template <int K, typename T, bool NewestFromInput>
+    // `FirstTapOdd` says whether the oldest tap starts in the middle of a word (half floats only).
+    template <int K, typename T, bool FirstTapOdd>
     [[gnu::noinline]] static void layerBlock(const float* __restrict w, const T* __restrict ring,
                                              int position, int columns, int dilation,
                                              const float* __restrict x, float* __restrict h,
@@ -461,6 +587,7 @@ class Engine
 #define A2LITE_TAP(xk)                                                                            \
     for (int j = 0; j < kChannels; ++j)                                                           \
     {                                                                                             \
+        A2LITE_LOADS_AFTER_HERE;                                                                  \
         float x0 = (xk)[j];                                                                       \
         float x1 = (xk)[3 + j];                                                                   \
         float x2 = (xk)[6 + j];                                                                   \
@@ -474,26 +601,108 @@ class Engine
         A2LITE_PIN9(x0, x1, x2, x3, x4, x5, w0, w1, w2);                                          \
         A2LITE_MAC18(a, w0, w1, w2, x0, x1, x2, x3, x4, x5);                                      \
     }
-            const int ringTaps = NewestFromInput ? K - 1 : K;
-            for (int k = 0; k < ringTaps; ++k)
+#if A2LITE_PAIRED_HALVES
+// The same for half floats, read a word at a time. `base` is a word-aligned address and `first`
+// the position, counted in halves from it, of the group's first value; the six values of a group
+// are three halves apart. Odd positions are the high half of their word.
+#define A2LITE_HALF(base, index)                                                                  \
+    (((index) & 1) != 0 ? detail::highHalfAt((base) + 4 * ((index) >> 1))                         \
+                        : detail::lowHalfAt((base) + 4 * ((index) >> 1)))
+#define A2LITE_HALF_GROUP(base, first)                                                            \
+    {                                                                                             \
+        A2LITE_LOADS_AFTER_HERE;                                                                  \
+        float x0 = A2LITE_HALF(base, (first));                                                    \
+        float x1 = A2LITE_HALF(base, (first) + 3);                                                \
+        float x2 = A2LITE_HALF(base, (first) + 6);                                                \
+        float x3 = A2LITE_HALF(base, (first) + 9);                                                \
+        float x4 = A2LITE_HALF(base, (first) + 12);                                               \
+        float x5 = A2LITE_HALF(base, (first) + 15);                                               \
+        float w0 = wk[0];                                                                         \
+        float w1 = wk[1];                                                                         \
+        float w2 = wk[2];                                                                         \
+        wk += 3;                                                                                  \
+        A2LITE_PIN9(x0, x1, x2, x3, x4, x5, w0, w1, w2);                                          \
+        A2LITE_MAC18(a, w0, w1, w2, x0, x1, x2, x3, x4, x5);                                      \
+    }
+#define A2LITE_HALF_TAP(base, offset)                                                             \
+    A2LITE_HALF_GROUP(base, (offset))                                                             \
+    A2LITE_HALF_GROUP(base, (offset) + 1)                                                         \
+    A2LITE_HALF_GROUP(base, (offset) + 2)
+#if defined(A2LITE_CHECK_ALIGNMENT)
+#define A2LITE_COUNT_MISALIGNED(address)                                                          \
+    detail::misalignedReads += (reinterpret_cast<uintptr_t>(address) & 3u) != 0 ? 1 : 0;
+#else
+#define A2LITE_COUNT_MISALIGNED(address)
+#endif
+#endif
+// One tap read from the ring. For half floats, `odd` says whether its tile starts in the middle
+// of a word, in which case reading starts from the word that contains its first half.
+#if A2LITE_PAIRED_HALVES
+#define A2LITE_RING_TAP(k, odd)                                                                   \
+    {                                                                                             \
+        prefetcher.tick();                                                                        \
+        const T* __restrict xk = tap[k] + f * 3;                                                  \
+        if constexpr (sizeof(T) == sizeof(Half))                                                  \
+        {                                                                                         \
+            const uint8_t* word = reinterpret_cast<const uint8_t*>(xk) - ((odd) ? 2 : 0);         \
+            A2LITE_COUNT_MISALIGNED(word)                                                         \
+            if (odd)                                                                              \
+            {                                                                                     \
+                A2LITE_HALF_TAP(word, 1)                                                          \
+            }                                                                                     \
+            else                                                                                  \
+            {                                                                                     \
+                A2LITE_HALF_TAP(word, 0)                                                          \
+            }                                                                                     \
+        }                                                                                         \
+        else                                                                                      \
+        {                                                                                         \
+            A2LITE_TAP(xk)                                                                        \
+        }                                                                                         \
+    }
+#else
+#define A2LITE_RING_TAP(k, odd)                                                                   \
+    {                                                                                             \
+        prefetcher.tick();                                                                        \
+        const T* __restrict xk = tap[k] + f * 3;                                                  \
+        A2LITE_TAP(xk)                                                                            \
+    }
+#endif
+            // Consecutive taps alternate between the two alignments, so they are taken in pairs
+            // and no tap has to test which one it is.
+            const int ringTaps = K - 1;
+            int k = 0;
+            for (; k + 2 <= ringTaps; k += 2)
             {
-                prefetcher.tick();
-                const T* __restrict xk = tap[k] + f * 3;
-                A2LITE_TAP(xk)
+                A2LITE_RING_TAP(k, FirstTapOdd)
+                A2LITE_RING_TAP(k + 1, !FirstTapOdd)
             }
-            if (NewestFromInput)
+            if (k < ringTaps)
             {
-                // The newest tap reads what this block has just put in the ring. The same values
-                // are still in `h`, in full precision and with no conversion to do. The residual
-                // below only overwrites this tile's part of `h` once its convolution is done.
+                A2LITE_RING_TAP(k, FirstTapOdd)
+            }
+#undef A2LITE_RING_TAP
+            {
+                // The newest tap would read what this block has just put in the ring. The same
+                // values are still in `h`, in full precision and with no conversion to do, so it
+                // reads them there: two points of CPU less on the pedal than reading them back,
+                // and no rounding of that tap. The residual below only overwrites this tile's
+                // part of `h` once its convolution is done.
                 prefetcher.tick();
                 const float* __restrict xk = h + f * 3;
                 A2LITE_TAP(xk)
             }
 #undef A2LITE_TAP
+#if A2LITE_PAIRED_HALVES
+#undef A2LITE_HALF
+#undef A2LITE_HALF_GROUP
+#undef A2LITE_HALF_TAP
+#undef A2LITE_COUNT_MISALIGNED
+#endif
 
             // Input mixin.
             {
+                A2LITE_LOADS_AFTER_HERE;
                 float x0 = x[f];
                 float x1 = x[f + 1];
                 float x2 = x[f + 2];
@@ -531,6 +740,7 @@ class Engine
 #undef A2LITE_RINIT
                 for (int j = 0; j < kChannels; ++j)
                 {
+                    A2LITE_LOADS_AFTER_HERE;
                     float x0 = act[j];
                     float x1 = act[3 + j];
                     float x2 = act[6 + j];
@@ -561,7 +771,7 @@ class Engine
                 float p0;
                 float p1;
                 float p2;
-                if (NewestFromInput && k == K - 1)
+                if (k == K - 1)
                 {
                     p0 = h[f * 3];
                     p1 = h[f * 3 + 1];
@@ -599,25 +809,31 @@ class Engine
     }
 
 #undef A2LITE_PIN9
+#undef A2LITE_LOADS_AFTER_HERE
 #undef A2LITE_MAC18
 #undef A2LITE_EACH18
 
     template <int K, typename T>
     static void runLayer(const float* w, Ring& ring, int dilation, const float* x, float* h,
-                         float* head, int n, bool last, Prefetcher& prefetcher,
-                         bool newestFromInput)
+                         float* head, int n, bool last, Prefetcher& prefetcher)
     {
         T* data = reinterpret_cast<T*>(ring.data);
         pushBlock<T>(data, ring.writePosition, ring.columns, h, n);
-        if (newestFromInput)
+        // Whether the oldest tap's first column starts in the middle of a word. The ring starts
+        // on a word and has an even number of columns, so this is just the column's parity.
+        const bool firstTapOdd =
+          sizeof(T) == sizeof(Half) && ((ring.writePosition - (K - 1) * dilation) & 1) != 0;
+        const int position = ring.writePosition;
+        const int columns = ring.columns;
+        if (firstTapOdd)
         {
-            layerBlock<K, T, true>(w, data, ring.writePosition, ring.columns, dilation, x, h, head,
-                                   n, last, prefetcher);
+            layerBlock<K, T, true>(w, data, position, columns, dilation, x, h, head, n, last,
+                                   prefetcher);
         }
         else
         {
-            layerBlock<K, T, false>(w, data, ring.writePosition, ring.columns, dilation, x, h,
-                                    head, n, last, prefetcher);
+            layerBlock<K, T, false>(w, data, position, columns, dilation, x, h, head, n, last,
+                                    prefetcher);
         }
         ring.writePosition += n;
         if (ring.writePosition >= ring.columns)
@@ -676,7 +892,7 @@ class Engine
 
             prefetcher.add(i, layerWeights + layerOffset[i],
                            layerWeightCount(K) * static_cast<int>(sizeof(float)));
-            // The columns this block writes, which the newest tap then reads.
+            // The columns this block writes.
             addColumns(0, n);
             if (K == 6 && dilation >= n)
             {
@@ -705,20 +921,20 @@ class Engine
             {
                 if (kKernel[i] == 6)
                 {
-                    runLayer<6, Half>(w, ring, dilation, x, h, head, n, last, prefetcher, newestFromInput);
+                    runLayer<6, Half>(w, ring, dilation, x, h, head, n, last, prefetcher);
                 }
                 else
                 {
-                    runLayer<15, Half>(w, ring, dilation, x, h, head, n, last, prefetcher, newestFromInput);
+                    runLayer<15, Half>(w, ring, dilation, x, h, head, n, last, prefetcher);
                 }
             }
             else if (kKernel[i] == 6)
             {
-                runLayer<6, float>(w, ring, dilation, x, h, head, n, last, prefetcher, newestFromInput);
+                runLayer<6, float>(w, ring, dilation, x, h, head, n, last, prefetcher);
             }
             else
             {
-                runLayer<15, float>(w, ring, dilation, x, h, head, n, last, prefetcher, newestFromInput);
+                runLayer<15, float>(w, ring, dilation, x, h, head, n, last, prefetcher);
             }
         }
 
@@ -753,7 +969,6 @@ class Engine
 
     Ring rings[kLayers] = {};
     int dilationOverride = 0;
-    bool newestFromInput = true;
     int prefetchLead = 1;
     uint8_t* stateBegin = nullptr;
     uint8_t* stateEnd = nullptr;

@@ -5,7 +5,7 @@ Background for anyone changing `A2Lite.h` or the patch. The CPU figures were rea
 
 ## Result
 
-One A2-Lite model runs in mono at about 45 % CPU and sounds right. A2-Full is not feasible: it
+One A2-Lite model runs in mono at about 40 % CPU and sounds right. A2-Full is not feasible: it
 needs about seven times the arithmetic (11,768 multiply-accumulates per sample against 1,728).
 
 ## The architecture, as implemented
@@ -33,6 +33,7 @@ needed soon.
 | Kernel reworked into tiles of six samples | 54 % |
 | Prefetching the next layers' weights, write area and history | 46 % |
 | Newest tap read from the block's input instead of the ring | 45 % |
+| Half floats moved a word at a time, and the inner loop kept free of interruptions | 40 % |
 | Arithmetic alone (every dilation forced to 1, no prefetch) | 42 % |
 
 - **Half-float history** halves the memory traffic. It costs accuracy of -78 dB or better against
@@ -46,10 +47,41 @@ needed soon.
 - **The newest tap** of each layer reads the block's input directly. Those values have just been
   stored in the ring as halves; reading the float copy saves 69 of the 468 load-and-convert steps
   per sample, and that tap is no longer rounded (about 1.5 to 2 dB less error). Measured in the
-  diagnostic as 47 % against 45 %, twice each.
+  diagnostic as 47 % against 45 %, twice each, and as 41 % against 40 % after the word-at-a-time
+  change. Reading it back from the ring is no longer an option in the code.
+- **Half floats go to and from memory a word at a time.** The obvious code loads 16 bits into a
+  core register, moves that to the FPU and converts it. On this processor the move alone costs
+  about three cycles, so a value cost four, 468 times per sample. Loading a 32-bit word (two
+  halves) straight into an FPU register and converting each half in place costs one cycle per
+  value. A column is six bytes, so tiles alternate between starting on a word and in the middle
+  of one; rings have an even number of columns and all dilations are odd, which makes that
+  alternation fixed from tap to tap, and the kernel takes taps in pairs so that no tap has to
+  test its alignment. Word loads must be aligned or the pedal faults; `test/qemu/run.sh` counts
+  misaligned reads and checks the output is bit-identical to the plain code.
+- **Nothing may interrupt a group's multiply-accumulates.** Three things did, found by reading
+  the compiled kernel: loaded words kept for a later group (the compiler ran out of registers and
+  spilled accumulators), the next group's loads hoisted in among the multiplies (stopped by a
+  memory barrier at the start of each group), and the prefetcher's rarely taken slow path being a
+  function call (which made the compiler shuffle accumulators round it on every tap; it is now
+  inlined). After a change to the kernel, disassemble it and look at the runs of `vfma`.
 - **Prefetching** covers everything the next two layers will touch, one cache line per tap
   computed. An earlier version that only fetched old history for the long-dilation layers gained
   one or two points; the knock-on evictions are what matter.
+
+## Why not float history
+
+Float history needs no conversion on loading, which once made its arithmetic much cheaper: a
+group of 18 multiply-accumulates costs about 29 cycles with float history, against 43 for half
+floats loaded through a core register. With half floats loaded a word at a time the figure is
+about 32 (inferred from the five points that change gained), so float now saves about three
+cycles a group, roughly one point of CPU over the whole model.
+
+Its cost is memory, which is twice the size and which this pedal reads slowly. With prefetching
+on: float for every layer tripped the 85 % limit; float below dilation 101 measured 65 % when half
+everywhere was 54 %; float below dilation 41 measured 47 % against 46 %, at a time when it was
+still saving about four points of arithmetic there. Float history has not been measured since
+the word-at-a-time change, but on these figures it would now be about four points worse on the
+short-dilation layers alone.
 
 ## Tried and not worth repeating
 
@@ -65,6 +97,10 @@ needed soon.
 - Carrying input over so the engine only sees multiples of six: no measurable gain. It is still
   in the patch because it guarantees the fast path for any block size; it adds 5 samples of delay.
 - Loading two weights with one 64-bit load: no gain (47 %).
+- Staggering loads between the multiply-accumulates, so that each load would issue alongside
+  arithmetic: slower. Measured in isolation with `examples/MicroBench.cpp`, 18
+  multiply-accumulates with their loads grouped first cost 1.6 cycles each for float history and
+  2.4 for half; staggered they cost 2.5 and 3.3.
 
 ## Checking changes
 
@@ -73,6 +109,10 @@ implementation written from the published architecture. The usage is at the top 
 The reference was checked against the NeuralAmpModelerCore source by reading it, not by running
 the official engine, so a shared misreading of the architecture would not be caught; what does
 confirm it is that the patch sounds like an amp on the pedal.
+
+`test/qemu/run.sh capture.nam` builds the engine for the Cortex-M7 and runs it in QEMU. It checks
+that the ARM-only code paths give the same output as the plain ones and that nothing faults. QEMU
+does not model timing.
 
 For anything that affects speed, build `Diagnostic.cpp` (`PATCH_SOURCE=Diagnostic.cpp
 examples/nam_a2/build.sh capture.nam`), put the variants on its right-knob zones and read the

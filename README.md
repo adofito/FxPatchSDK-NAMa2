@@ -11,7 +11,7 @@ the captures with the footswitch.
 [xavier-andrade.github.io/FxPatchSDK-NAMa2](https://xavier-andrade.github.io/FxPatchSDK-NAMa2/).**
 Choose your captures, download the patch and copy it to the pedal. Nothing needs installing.
 
-The patch runs the **A2-Lite** model of the NAM A2 architecture. One model uses about 45 % of the
+The patch runs the **A2-Lite** model of the NAM A2 architecture. One model uses about 40 % of the
 pedal's CPU. The larger A2-Full model needs about seven times the arithmetic and does not fit.
 
 This is an unofficial project and is not affiliated with Polyend, TONE3000 or the NAM authors.
