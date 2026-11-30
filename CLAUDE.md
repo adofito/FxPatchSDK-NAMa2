@@ -41,8 +41,9 @@ version was not recorded. Detailed notes on the Neural Amp Modeler patch are in
   in sixteen 32 KB banks that the firmware assigns (`examples/BankProbe.cpp`): eleven are ITCM
   (352 KB at address 0, for code), four are DTCM (the 128 KB at `0x20000000`) and one is OCRAM
   (32 KB at `0x20200000`, holding 18 KB of the firmware's data). None is unassigned. How much
-  of the ITCM the firmware's code fills is not known. The OCRAM is fast, a cache line arrives in 12 cycles
-  against 176 from external RAM (`examples/RamProbe.cpp`), but the 480 KB of addresses after
+  of the ITCM the firmware's code fills is not known. The OCRAM is fast: a cache line arrives from that
+  bank in 12 cycles (`examples/OcramTimeProbe.cpp`). The same probe read 89 for external RAM
+  where the others read 176 to 186; the difference is not explained. The 480 KB of addresses after
   that one bank, which read as zero without faulting (`examples/RamMapProbe.cpp`), have no
   memory behind them on this chip. Nothing has been written there.
 - **Caches**, as the processor reports them (`examples/CacheProbe.cpp`): the data cache is 32 KB
@@ -127,7 +128,7 @@ as counted flashes (for example a marker flash, then one flash per ten, then one
 a knob divided into zones, or the footswitch, to choose which measurement is shown.
 `examples/CpuProbe.cpp`, `examples/MicroBench.cpp`, `examples/CacheProbe.cpp`,
 `examples/StackProbe.cpp`, `examples/ChipProbe.cpp`, `examples/ModelProbe.cpp`, `examples/BankProbe.cpp`, `examples/RamProbe.cpp`,
-`examples/RamMapProbe.cpp` and `examples/nam_a2/Diagnostic.cpp` do this. Coarse colour bands were too ambiguous to be useful.
+`examples/RamMapProbe.cpp`, `examples/OcramTimeProbe.cpp` and `examples/nam_a2/Diagnostic.cpp` do this. Coarse colour bands were too ambiguous to be useful.
 Keep a probe to ten values at most: counting which value is showing becomes confusing beyond
 that. Say which colours to expect for a multi-digit value, because a digit is easily dropped
 (60 was first reported as 6, and 480 as 48).

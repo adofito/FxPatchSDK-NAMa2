@@ -44,8 +44,8 @@
 // 480, 32, 0 and 99 for the survey, so 512 KB answer (of which only the first 32 KB is memory), 496 KB of it is zero, and the
 // longest stretch of zeros is 480 KB starting at 0x20208000 and did not change over a hundred
 // surveys. (Value 3 was first read as 48; RamMapProbe.cpp showed it to be 480.) Then 1, 8, 4, 4: the MPU is on and its region 7 gives that memory full access,
-// cached. And 12 and 176: a line arrives from the on-chip RAM in 12 cycles, against 176 from
-// external RAM.
+// cached. And 12 and 176 for the timing. The 12 is the shortest time over the whole 512 KB,
+// most of which is not memory; OcramTimeProbe.cpp times the real 32 KB alone (also 12).
 
 #include "Patch.h"
 
