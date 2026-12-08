@@ -91,6 +91,29 @@ If you change the patch's code, rebuild the template that the web page uses with
 `node examples/nam_a2/test/web_test.js build/nam_a2/nam_a2_*.endl first.nam second.nam` after
 building with the same captures.
 
+### Stereo variants
+
+Two more patches play on both outputs. Both still listen to the left input only, and both are
+built the same way, with `PATCH_SOURCE` naming the patch:
+
+- **Stereo** (`PatchImplStereo.cpp`): exactly `PatchImpl.cpp`, with the left output copied to
+  the right at the end of each block, so the amp plays on both sides. Same controls and LED.
+  ```
+  PATCH_SOURCE=PatchImplStereo.cpp examples/nam_a2/build.sh clean.nam driven.nam
+  ```
+- **Stereo FX** (`PatchImplStereoFX.cpp`): the first capture only, with half-float history, then
+  a light stereo stage. The footswitch steps through Wide (blue: a delayed, high-passed copy
+  added to one side and subtracted from the other, so it cancels when summed to mono), Chorus
+  (magenta), Room (light yellow: a small feedback delay network) and Wide + Room (light green).
+  The middle knob sets how much stereo; fully left is plain mono. Red LED: safety trip at 85 %
+  of the time budget, dry guitar on both sides; press the footswitch to try again.
+  ```
+  PATCH_SOURCE=PatchImplStereoFX.cpp examples/nam_a2/build.sh capture.nam
+  ```
+
+Both have been played on an Endless with the Artisan 30 capture and work. The shared helper
+`NamRunner.h` holds the six-sample block handling of `PatchImpl.cpp` and the cycle counter.
+
 ### Loading the patch
 
 Connect the Endless with a USB cable and copy the `.endl` file to the `ENDLESS` drive. The pedal
